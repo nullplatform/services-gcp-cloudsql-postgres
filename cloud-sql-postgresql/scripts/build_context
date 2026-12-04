@@ -159,6 +159,44 @@ if [[ ! "$HIGH_AVAILABILITY" =~ ^(true|false)$ ]]; then
   exit 1
 fi
 
+# A major version can only go up. Cloud SQL upgrades it in place (the google
+# provider patches database_version, it does not replace the instance), but
+# has no downgrade: refuse a lower version here, with a clear message. do_tofu
+# repeats the check on the plan itself, since this one only sees what the
+# notification carries as the current version.
+CURRENT_VERSION=$(echo "$CONTEXT" | jq -r '.service.attributes.postgres_version // ""')
+if [ "$SERVICE_WRITE" = "true" ] && [ "$ACTION_TYPE" = "update" ] && [[ ! "$CURRENT_VERSION" =~ ^[0-9]+$ ]]; then
+  echo "WARN: no numeric postgres_version stored for this service ('${CURRENT_VERSION}'); skipping the downgrade check here, do_tofu still refuses a plan that replaces the instance." >&2
+fi
+if [ "$SERVICE_WRITE" = "true" ] && [[ "$CURRENT_VERSION" =~ ^[0-9]+$ ]] \
+  && [ "$POSTGRES_VERSION" -lt "$CURRENT_VERSION" ]; then
+  echo "ERROR: postgres_version cannot go down from ${CURRENT_VERSION} to ${POSTGRES_VERSION}" >&2
+  echo "       A major version upgrade is irreversible." >&2
+  exit 1
+fi
+
+# A major version upgrade runs on its own: combined with a tier, disk, backup
+# or HA change it becomes one Cloud SQL operation nobody has tested, and a
+# failure halfway leaves it unclear which part applied. Only attributes the
+# service already stores are compared, so a first create is never affected.
+if [ "$SERVICE_WRITE" = "true" ] && [ "$ACTION_TYPE" = "update" ] \
+  && [[ "$CURRENT_VERSION" =~ ^[0-9]+$ ]] && [ "$POSTGRES_VERSION" != "$CURRENT_VERSION" ]; then
+  CHANGED_WITH_VERSION=$(jq -rn \
+    --argjson stored "$(echo "$CONTEXT" | jq -c '.service.attributes // {}')" \
+    --arg tier "$TIER" \
+    --arg disk_size_gb "$DISK_SIZE_GB" \
+    --arg backup_retention_days "$BACKUP_RETENTION_DAYS" \
+    --arg high_availability "$HIGH_AVAILABILITY" \
+    '$ARGS.named | del(.stored) | to_entries
+     | map(select($stored[.key] != null and ($stored[.key] | tostring) != .value) | .key)
+     | join(", ")')
+  if [ -n "$CHANGED_WITH_VERSION" ]; then
+    echo "ERROR: postgres_version changes from ${CURRENT_VERSION} to ${POSTGRES_VERSION} together with: ${CHANGED_WITH_VERSION}" >&2
+    echo "       Run the major version upgrade in its own update, then change the rest." >&2
+    exit 1
+  fi
+fi
+
 # --- GCP placement ----------------------------------------------------------
 # Three tiers, resolved per field: values.yaml -> cloud-providers provider ->
 # worker environment. See resolve_placement_lib for why, and for the shape of
@@ -365,6 +403,18 @@ export SERVICE_ID SERVICE_NAME INSTANCE_NAME DATABASE_NAME
 export PROJECT_ID REGION NETWORK
 export TFSTATE_BUCKET TFSTATE_PREFIX
 export OUTPUT_DIR TOFU_MODULE_DIR TOFU_INIT_VARIABLES TOFU_VARIABLES
+
+# Resource types do_tofu must never see destroyed by an apply. Set for service
+# actions only: link actions run the permissions/ module, whose roles are
+# meant to be replaced, and keep do_tofu's plain apply.
+# SC2089/SC2090: the value is a JSON array for jq, never word-split as argv.
+TOFU_PROTECTED_TYPES=""
+if [ "${ACTION_SOURCE:-service}" = "service" ]; then
+  # shellcheck disable=SC2089
+  TOFU_PROTECTED_TYPES='["google_sql_database_instance","google_sql_database"]'
+fi
+# shellcheck disable=SC2090
+export TOFU_PROTECTED_TYPES
 
 # --- Link context (link workflows only) ------------------------------------
 # Consumed by build_permissions_context in the next step. Every field comes

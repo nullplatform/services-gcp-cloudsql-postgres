@@ -1,6 +1,8 @@
-# Applies attribute changes (tier, disk size, backup retention, high
-# availability) to an existing instance, then refreshes the service
-# attributes. Same shape as create.yaml: tofu apply is idempotent.
+# Applies attribute changes (PostgreSQL major version, upgrade only; tier,
+# disk size, backup retention, high availability) to an existing instance,
+# then refreshes the service attributes. Same shape as create.yaml: tofu apply
+# is idempotent, and do_tofu refuses a plan that destroys the instance or its
+# database.
 #
 # No credential step: the worker runs as the agent's Kubernetes service account,
 # which Workload Identity Federation maps to the GCP permissions the install
@@ -33,6 +35,8 @@ steps:
       - name: TFSTATE_BUCKET
         type: environment
       - name: TFSTATE_PREFIX
+        type: environment
+      - name: TOFU_PROTECTED_TYPES
         type: environment
 
   - name: tofu
