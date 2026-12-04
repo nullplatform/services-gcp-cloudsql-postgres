@@ -60,7 +60,7 @@ Exposed in the nullplatform UI when creating/updating the service:
 | Parameter | Type | Default | Allowed Values | Editable After Create |
 |---|---|---|---|---|
 | `database_name` | string | — (required) | `^[a-z][a-z0-9_]{0,62}$` | No |
-| `postgres_version` | string | `16` | `15`, `16`, `17` | No |
+| `postgres_version` | string | `16` | `15`, `16`, `17` | Up only, in its own update |
 | `tier` | string | `db-g1-small` | `db-f1-micro`, `db-g1-small`, `db-custom-1-3840`, `db-custom-2-7680`, `db-custom-4-16384` | Yes |
 | `disk_size_gb` | number | `10` | 10–1024 | Yes (grow only) |
 | `backup_retention_days` | number | `7` | 1–365 daily backups | Yes |
@@ -130,7 +130,7 @@ links to two instances would both try to export `DATABASE_URL`.
 | Workflow | Trigger | What It Does |
 |---|---|---|
 | `create` | Service created | Creates the instance, the database and the administrator user |
-| `update` | Service updated | Re-applies tier, disk size, backup retention and HA |
+| `update` | Service updated | Raises the PostgreSQL major version (in place, in its own update, never down), or re-applies tier, disk size, backup retention and HA. Applies a checked plan: refuses any plan that destroys the instance or its database |
 | `delete` | Service deleted | **Destroys the instance**, its database, its backups and all data |
 | `link` | Application linked | Creates the role with its grants |
 | `link-update` | Link updated | Reapplies the grants after an `access_level` change; password unchanged |
