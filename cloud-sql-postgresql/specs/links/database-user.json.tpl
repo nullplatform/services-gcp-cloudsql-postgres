@@ -51,6 +51,21 @@
           "editableOn": [],
           "description": "jdbc:postgresql://<host>:<port>/<database>?sslmode=require, without credentials (auto-populated, delivered as DATABASE_URL)",
           "order": 4
+        },
+        "postgres_url": {
+          "type": "string",
+          "title": "PostgreSQL URL",
+          "export": {
+            "type": "environment_variable",
+            "target": "DATABASE_POSTGRES_URL",
+            "secret": true
+          },
+          "visibleOn": [
+            "read"
+          ],
+          "editableOn": [],
+          "description": "postgresql://<user>:<password>@<host>:<port>/<database>?sslmode=require, for drivers that do not take JDBC (auto-populated, delivered as the secret env var DATABASE_POSTGRES_URL)",
+          "order": 5
         }
       }
     },
