@@ -1,0 +1,43 @@
+# Runs a DML statement against the service database as the instance
+# administrator (custom action run-dml-query). The query is checked for its type
+# before anything connects; the connection comes from the deployment state.
+#
+# No credential step: the worker runs as the agent's Kubernetes service account,
+# which Workload Identity Federation maps to the GCP permissions the install
+# grants it. Reading the deployment state needs only the tfstate bucket.
+provider_categories:
+  - cloud-providers
+
+steps:
+  - name: build context
+    type: script
+    file: $SERVICE_PATH/scripts/build_context
+    output:
+      - name: OUTPUT_DIR
+        type: environment
+      - name: TOFU_MODULE_DIR
+        type: environment
+
+  - name: validate query type
+    type: script
+    file: $SERVICE_PATH/scripts/validate_query_type
+    configuration:
+      QUERY_TYPE: dml
+    output:
+      - name: QUERY
+        type: environment
+      - name: QUERY_TYPE
+        type: environment
+      - name: IS_SELECT_QUERY
+        type: environment
+
+  - name: run query
+    type: script
+    file: $SERVICE_PATH/scripts/run_admin_query
+    output:
+      - name: QUERY_OUTPUT_FILE
+        type: environment
+
+  - name: emit result
+    type: script
+    file: $SERVICE_PATH/scripts/emit_query_result

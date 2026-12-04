@@ -136,6 +136,16 @@ links to two instances would both try to export `DATABASE_URL`.
 | `link-update` | Link updated | Reapplies the grants after an `access_level` change; password unchanged |
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
 | `read` | Read action | Reports current attributes; touches nothing in GCP |
+| `run-ddl-query` | Custom action | Runs a DDL statement (CREATE, ALTER, DROP, TRUNCATE) as the administrator |
+| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE); a SELECT returns its rows as JSON |
+
+The two query actions check the statement type first, read the connection from
+the deployment state and run `psql` from the worker pod over TLS on the private
+IP, like the link workflows. They run as the administrator, so gate them with an
+approval: they are `service:action:create` approvals whose action slug is
+`run-ddl-query` or `run-dml-query`. The statement checks are a guardrail, not a
+permission boundary; running the queries as a dedicated role with narrower
+privileges is planned as a follow-up.
 
 ## Requirements
 
@@ -186,9 +196,10 @@ Access is left to the network layer that owns the VPC.
   Dockerfile's `TOFU_VERSION`. `do_tofu` keeps a download fallback for agents
   without it, but the packaged deployment never uses it.
 - `bash`, `jq`, `np` and `curl` ship in the `worker-bridge` base image.
-- **No `gcloud`, no `psql`**: the google provider uses Application Default
-  Credentials, and roles and grants are managed by the `cyrilgdn/postgresql`
+- **`psql`** (Alpine `postgresql-client`), baked into the image for the two
+  query actions. Roles and grants still go through the `cyrilgdn/postgresql`
   Terraform provider over TLS.
+- **No `gcloud`**: the google provider uses Application Default Credentials.
 
 ## Configuration
 

@@ -1,0 +1,99 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# run_admin_query — Runs $QUERY against the service database as the instance
+# administrator. Used by the run-ddl-query and run-dml-query workflows, after
+# validate_query_type has checked and exported $QUERY.
+#
+# The administrator password lives only in the deployment module's state (see
+# deployment/main.tf), so it is read here with "tofu output", the same state
+# the permissions module reads for link roles. It is passed to psql through
+# PGPASSWORD and never printed, written to the action results or to a file.
+#
+# psql connects from inside the worker pod, over TLS, to the instance's
+# private IP: like the link workflows, this needs the worker to run in the VPC
+# the instance is peered with (the agent's own cluster).
+#
+# Expected environment variables (from build_context and validate_query_type):
+#   OUTPUT_DIR, TOFU_MODULE_DIR, QUERY, QUERY_TYPE
+# Exports:
+#   QUERY_OUTPUT_FILE — psql's output, for emit_query_result
+# ---------------------------------------------------------------------------
+
+: "${OUTPUT_DIR:?OUTPUT_DIR is required}"
+: "${TOFU_MODULE_DIR:?TOFU_MODULE_DIR is required}"
+: "${QUERY:?QUERY is required}"
+QUERY_TYPE="${QUERY_TYPE:-dml}"
+
+command -v psql >/dev/null || { echo "ERROR: psql is not installed in the worker image" >&2; exit 1; }
+
+cd "$OUTPUT_DIR"
+# The query and its output can hold table data: owner-only files.
+umask 077
+
+# Same isolation as do_tofu: work on a copy of the module, never on the
+# shared directory, so concurrent actions do not race on .terraform/.
+cp -r "$TOFU_MODULE_DIR"/* .
+
+if [ ! -f backend.hcl ]; then
+  echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}; build context must run first." >&2
+  exit 1
+fi
+
+echo "Reading the instance connection from the deployment state"
+tofu init -input=false -backend-config=backend.hcl >/dev/null
+OUTPUTS=$(tofu output -json)
+
+DB_HOST=$(echo "$OUTPUTS" | jq -r '.hostname.value // ""')
+DB_PORT=$(echo "$OUTPUTS" | jq -r '.port.value // 5432')
+DB_NAME=$(echo "$OUTPUTS" | jq -r '.database_name.value // ""')
+DB_USER=$(echo "$OUTPUTS" | jq -r '.admin_login.value // ""')
+DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.admin_password.value // ""')
+unset OUTPUTS
+
+if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ] || [ -z "$DB_USER" ] || [ -z "$DB_PASSWORD" ]; then
+  echo "ERROR: the deployment state has no complete connection (hostname='$DB_HOST' database='$DB_NAME'); was the instance created?" >&2
+  np service action update --results '{"error": "the service has no instance to run the query against", "results": ""}'
+  exit 1
+fi
+
+ACTION_ID=$(echo "$CONTEXT" | jq -r '.action_id // .id // ""' | tr -cd 'A-Za-z0-9-')
+QUERY_OUTPUT_FILE="${OUTPUT_DIR}/query-output-${ACTION_ID:-$RANDOM}.txt"
+SQL_FILE="${OUTPUT_DIR}/query-${ACTION_ID:-$RANDOM}.sql"
+ERROR_FILE="${OUTPUT_DIR}/query-errors-${ACTION_ID:-$RANDOM}.txt"
+printf '%s\n' "$QUERY" > "$SQL_FILE"
+
+# DML results are machine-read by emit_query_result: tuples only, unaligned.
+# Several DDL statements apply together or not at all.
+PSQL_FLAGS=()
+if [ "$QUERY_TYPE" = "dml" ]; then
+  PSQL_FLAGS=(-t -A -F ',')
+else
+  PSQL_FLAGS=(--single-transaction)
+fi
+
+echo "Running the ${QUERY_TYPE} query on ${DB_HOST}/${DB_NAME} as ${DB_USER}"
+set +e
+PGPASSWORD="$DB_PASSWORD" PGSSLMODE=require PGCONNECT_TIMEOUT=30 \
+  psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+       -v ON_ERROR_STOP=1 ${PSQL_FLAGS[@]+"${PSQL_FLAGS[@]}"} -f "$SQL_FILE" > "$QUERY_OUTPUT_FILE" 2> "$ERROR_FILE"
+STATUS=$?
+set -e
+unset DB_PASSWORD
+rm -f "$SQL_FILE"
+
+# The output can hold table data: the log gets its size only. emit_query_result
+# hands it to the action results, which only the action's readers see.
+echo "psql exit status ${STATUS}, output $(wc -c < "$QUERY_OUTPUT_FILE" | tr -d ' ') bytes"
+
+if [ "$STATUS" -ne 0 ]; then
+  # Only psql's error lines, not rows printed before the failure.
+  ERROR=$(grep -E '^(psql:|ERROR:|FATAL:)' "$ERROR_FILE" | tail -n 5 | jq -Rs .)
+  rm -f "$ERROR_FILE"
+  np service action update --results "{\"error\": $ERROR, \"results\": \"\"}"
+  exit 1
+fi
+rm -f "$ERROR_FILE"
+
+export QUERY_OUTPUT_FILE

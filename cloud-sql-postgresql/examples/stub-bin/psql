@@ -1,0 +1,11 @@
+#!/bin/bash
+# Test stub. Logs argv and the connection environment (never the password
+# value, only whether it was set), then serves canned output.
+set -euo pipefail
+printf '%s\n' "psql $* PGSSLMODE=${PGSSLMODE:-} PGPASSWORD_SET=$([ -n "${PGPASSWORD:-}" ] && echo yes || echo no)" >> "${PSQL_STUB_LOG:?PSQL_STUB_LOG must be set}"
+if [ "${PSQL_STUB_FAIL:-}" = "true" ]; then
+  echo 'psql:/tmp/q.sql:1: ERROR:  relation "missing" does not exist' >&2
+  exit 3
+fi
+[ -z "${PSQL_STUB_STDERR:-}" ] || printf '%s\n' "$PSQL_STUB_STDERR" >&2
+printf '%s\n' "${PSQL_STUB_OUTPUT:-CREATE TABLE}"
