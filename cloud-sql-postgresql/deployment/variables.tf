@@ -113,6 +113,12 @@ variable "high_availability" {
   description = "Regional standby. Silently ignored on the shared-core tiers, which Cloud SQL does not run with HA."
 }
 
+variable "deletion_protection" {
+  type        = bool
+  default     = true
+  description = "Both deletion guards: Terraform's (deletion_protection) and Cloud SQL's own (settings.deletion_protection_enabled), which refuses a delete from any surface: console, gcloud, API, another IaC. build_context sets it to true on create and update and to false only for the delete action, whose unlock step applies it before the destroy."
+}
+
 variable "labels" {
   type        = map(string)
   default     = {}

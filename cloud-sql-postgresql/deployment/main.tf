@@ -39,9 +39,9 @@ resource "google_sql_database_instance" "instance" {
   region           = var.region
   database_version = "POSTGRES_${var.postgres_version}"
 
-  # The delete action is the platform's way to remove the instance; a
-  # Terraform-level guard would only make that action fail.
-  deletion_protection = false
+  # On for the whole life of the instance. Only the delete action turns it
+  # off, in its own unlock step, right before the destroy (workflows/delete.yaml).
+  deletion_protection = var.deletion_protection
 
   settings {
     # ENTERPRISE explicitly: PostgreSQL 16+ defaults to ENTERPRISE_PLUS,
@@ -57,7 +57,7 @@ resource "google_sql_database_instance" "instance" {
     # would plan a shrink, which Cloud SQL refuses.
     disk_autoresize = false
 
-    deletion_protection_enabled = false
+    deletion_protection_enabled = var.deletion_protection
     user_labels                 = local.labels
 
     # Private IP only, in the caller's VPC, which must already have Private

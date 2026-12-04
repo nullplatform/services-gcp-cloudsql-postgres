@@ -61,7 +61,7 @@ for w in create update; do
 done
 
 echo "== delete destroys =="
-assert_eq "build context|tofu" "$(steps_of delete)" "delete step order"
+assert_eq "build context|unlock deletion protection|tofu" "$(steps_of delete)" "delete unlocks, then destroys"
 assert_eq "destroy" "$(tofu_action_of delete)" "delete uses TOFU_ACTION=destroy"
 
 echo "== link builds the permissions context before applying =="

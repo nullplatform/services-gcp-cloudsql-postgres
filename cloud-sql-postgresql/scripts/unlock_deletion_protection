@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# unlock_deletion_protection — First step of the delete action: turns both
+# deletion guards off (Terraform's deletion_protection and Cloud SQL's
+# settings.deletion_protection_enabled) so the destroy that follows can run.
+#
+# The guards are read from the state on destroy, so they have to be applied
+# off first; a destroy alone would fail. The apply is checked before it runs:
+# the plan may only flip those two fields on the instance. Anything else (a
+# placeholder region on an instance whose create never finished, a drifted
+# tier) is refused, so this step can never change or replace the instance.
+#
+# No instance in the state (the create never got that far): nothing to
+# unlock, the destroy step handles the rest.
+#
+# Expected environment (from build_context, delete action):
+#   OUTPUT_DIR, TOFU_MODULE_DIR, TOFU_VARIABLES (deletion_protection = false)
+# ---------------------------------------------------------------------------
+
+: "${OUTPUT_DIR:?OUTPUT_DIR is required}"
+: "${TOFU_MODULE_DIR:?TOFU_MODULE_DIR is required}"
+: "${TOFU_VARIABLES:?TOFU_VARIABLES is required}"
+
+if [ "$(printf '%s' "$TOFU_VARIABLES" | jq -r '.deletion_protection')" != "false" ]; then
+  echo "ERROR: unlock runs only with deletion_protection = false (the delete action)" >&2
+  exit 1
+fi
+
+cd "$OUTPUT_DIR"
+cp -r "$TOFU_MODULE_DIR"/* .
+printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json
+
+if [ ! -f backend.hcl ]; then
+  echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}; build context must run first." >&2
+  exit 1
+fi
+tofu init -input=false -backend-config=backend.hcl
+
+if ! tofu state list 2>/dev/null | grep -qx 'google_sql_database_instance.instance'; then
+  echo "No instance in the state: nothing to unlock."
+  exit 0
+fi
+
+# The saved plan holds every value in clear text: it never outlives this step.
+trap 'rm -f unlock.tfplan' EXIT
+tofu plan -input=false -out=unlock.tfplan -var-file=terraform.tfvars.json
+
+# Allowed: no-op/read anywhere, and an in-place update of the instance whose
+# only known differences are the two guards. Values the plan does not know
+# yet (after_unknown) are not compared.
+OFFENDING=$(tofu show -json unlock.tfplan | jq -r '
+  def strip: del(.deletion_protection) | (.settings[0]?.deletion_protection_enabled) |= null;
+  [.resource_changes[]?
+    | select((.change.actions | sort) as $a | ($a != ["no-op"] and $a != ["read"]))
+    | select(
+        (.address == "google_sql_database_instance.instance" and .change.actions == ["update"]
+          and ((.change.after | strip) as $after | (.change.before | strip) as $before
+               | all([$after | paths(scalars)][]; . as $p | ($after | getpath($p)) == ($before | getpath($p)))))
+        | not)
+    | .address + " " + (.change.actions | join("/"))]
+  | join(", ")')
+
+if [ -n "$OFFENDING" ]; then
+  echo "ERROR: refusing to unlock: the plan would also change ${OFFENDING}." >&2
+  echo "       Only the deletion guards may change before a delete; fix the drift with an update first." >&2
+  exit 1
+fi
+
+echo "Turning deletion protection off before the destroy"
+tofu apply -auto-approve -input=false unlock.tfplan

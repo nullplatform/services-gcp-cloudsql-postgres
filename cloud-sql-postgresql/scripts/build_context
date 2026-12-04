@@ -371,6 +371,14 @@ if [ "$SERVICE_WRITE" != "true" ]; then
   [ -z "$TF_NETWORK" ]       && TF_NETWORK="projects/${PROJECT_ID}/global/networks/np-unset"
 fi
 
+# Deletion protection is not a user attribute: it is on for every create and
+# update, and off only for the delete action, whose unlock step applies the
+# change before the destroy. A missing or other action type keeps it on.
+DELETION_PROTECTION=true
+if [ "${ACTION_SOURCE:-service}" = "service" ] && [ "$ACTION_TYPE" = "delete" ]; then
+  DELETION_PROTECTION=false
+fi
+
 TOFU_VARIABLES=$(jq -nc \
   --arg     service_id            "$SERVICE_ID" \
   --arg     instance_name         "$INSTANCE_NAME" \
@@ -384,6 +392,7 @@ TOFU_VARIABLES=$(jq -nc \
   --argjson backup_retention_days "$BACKUP_RETENTION_DAYS" \
   --argjson high_availability     "$HIGH_AVAILABILITY" \
   --argjson labels                "$LABELS" \
+  --argjson deletion_protection   "$DELETION_PROTECTION" \
   '{
     service_id:            $service_id,
     instance_name:         $instance_name,
@@ -396,7 +405,8 @@ TOFU_VARIABLES=$(jq -nc \
     disk_size_gb:          $disk_size_gb,
     backup_retention_days: $backup_retention_days,
     high_availability:     $high_availability,
-    labels:                $labels
+    labels:                $labels,
+    deletion_protection:   $deletion_protection
   }')
 
 export SERVICE_ID SERVICE_NAME INSTANCE_NAME DATABASE_NAME

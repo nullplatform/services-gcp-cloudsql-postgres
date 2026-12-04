@@ -18,6 +18,12 @@ fi
 
 # show -json <planfile>: the plan do_tofu checks before applying. Defaults to
 # a plan with no changes; TOFU_STUB_PLAN_JSON overrides it.
+# state list: the addresses in TOFU_STUB_STATE_LIST (newline separated).
+if [ "${1:-}" = "state" ]; then
+  printf '%s' "${TOFU_STUB_STATE_LIST:-}"
+  exit 0
+fi
+
 if [ "${1:-}" = "show" ]; then
   # TOFU_STUB_FAIL=show-empty: succeeds and prints nothing.
   [ "${TOFU_STUB_FAIL:-}" = "show-empty" ] && exit 0
