@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "packageRules": [
+    {
+      "description": "The Dockerfile pins the tofu tarballs' SHA-256 next to TOFU_VERSION: rewrite both in the same commit, or the build fails on sha256sum.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "opentofu/opentofu"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "node .github/scripts/bump-tofu-sha.js"
+        ],
+        "fileFilters": [
+          "Dockerfile"
+        ],
+        "executionMode": "update"
+      }
+    }
+  ]
+}
