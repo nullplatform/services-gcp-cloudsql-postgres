@@ -66,6 +66,9 @@ assert_eq "destroy" "$(tofu_action_of delete)" "delete uses TOFU_ACTION=destroy"
 
 echo "== link builds the permissions context before applying =="
 assert_eq "build context|build permissions context|tofu|write link outputs" "$(steps_of link)" "link step order"
+assert_eq "build context|validate query type|run query|emit result" "$(steps_of run-ddl-query)" "run-ddl-query step order"
+assert_eq "build context|validate query type|build query role context|tofu|run query|emit result" "$(steps_of run-dml-query)" "run-dml-query: the query is checked before the role is applied"
+assert_eq "apply" "$(tofu_action_of run-dml-query)" "run-dml-query applies the query role, never destroys"
 assert_eq "apply" "$(tofu_action_of link)" "link applies"
 
 echo "== there is no credential step: identity comes from Workload Identity / ADC =="
@@ -113,6 +116,8 @@ for v in $EXPORTED; do
   case "$v" in
     # Recomputed by build_context on every step that needs them.
     SERVICE_ID|SERVICE_NAME|NETWORK) continue ;;
+    # Service actions only: link actions keep do_tofu's plain apply.
+    TOFU_PROTECTED_TYPES) continue ;;
   esac
   assert_contains " $LINK_OUTS " " $v " "link declares $v"
 done

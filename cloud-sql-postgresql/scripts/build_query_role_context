@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# build_query_role_context — Prepares the tofu run that creates (or refreshes)
+# the role run-dml-query connects with. Runs AFTER build_context.
+#
+# The role is a regular permissions/ module role with the read-write grants
+# of a link: it reads and changes rows in the public schema and nothing else,
+# so a DML statement cannot use the administrator's privileges. It lives in
+# its own state, next to the links' states, and is applied on every DML
+# action: the first action on an existing service creates it, and later ones
+# grant it the tables created since (the grant covers every table at apply
+# time). The deployment state is only read, never changed.
+#
+# Exports for do_tofu and run_query: OUTPUT_DIR, TOFU_MODULE_DIR,
+# TOFU_INIT_VARIABLES, TOFU_VARIABLES.
+# ---------------------------------------------------------------------------
+
+QUERY_ROLE_USERNAME="u_query_dml"
+
+if [ -z "${TFSTATE_BUCKET:-}" ] || [ -z "${TFSTATE_PREFIX:-}" ]; then
+  echo "ERROR: TFSTATE_BUCKET and TFSTATE_PREFIX must be exported by build_context." >&2
+  exit 1
+fi
+
+SERVICE_ID=$(echo "$CONTEXT" | jq -r '.service.id // ""')
+# Only letters, digits and dashes: these name a directory and a state prefix.
+ACTION_ID=$(echo "$CONTEXT" | jq -r '.action_id // .id // ""' | tr -cd 'A-Za-z0-9-')
+if [ -z "$SERVICE_ID" ] || [ -z "$ACTION_ID" ]; then
+  echo "ERROR: the notification has no service id or action id." >&2
+  exit 1
+fi
+
+HOSTNAME_ATTR=$(echo "$CONTEXT" | jq -r '.service.attributes.hostname // ""')
+if [ -z "$HOSTNAME_ATTR" ]; then
+  echo "ERROR: the service has no hostname yet; its create action has not completed." >&2
+  np service action update --results '{"error": "the service has no instance to run the query against", "results": ""}'
+  exit 1
+fi
+
+# One working directory per action, so two queries at once do not share
+# .terraform/. They share the state, which the gcs backend locks.
+OUTPUT_DIR="/tmp/np-query-${ACTION_ID}"
+mkdir -p "$OUTPUT_DIR"
+TOFU_MODULE_DIR="$SERVICE_PATH/permissions"
+
+# A file, not a flag string — see the note in build_context.
+cat > "${OUTPUT_DIR}/backend.hcl" <<HCL
+bucket = "${TFSTATE_BUCKET}"
+prefix = "cloud-sql-postgresql/${SERVICE_ID}/query-roles/dml"
+HCL
+
+TOFU_INIT_VARIABLES=""
+TOFU_VARIABLES=$(jq -nc \
+  --arg username                "$QUERY_ROLE_USERNAME" \
+  --arg tfstate_bucket          "$TFSTATE_BUCKET" \
+  --arg deployment_state_prefix "$TFSTATE_PREFIX" \
+  '{
+    link_id:                 "query-dml",
+    username:                $username,
+    access_level:            "read-write",
+    tfstate_bucket:          $tfstate_bucket,
+    deployment_state_prefix: $deployment_state_prefix
+  }')
+
+echo "Query role ${QUERY_ROLE_USERNAME} (read-write) for service ${SERVICE_ID}"
+export OUTPUT_DIR TOFU_MODULE_DIR TOFU_INIT_VARIABLES TOFU_VARIABLES

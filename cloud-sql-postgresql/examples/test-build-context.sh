@@ -36,7 +36,7 @@ GCP_ENV_VARS="SERVICES_GCP_PROJECT GOOGLE_CLOUD_PROJECT SERVICES_GCP_REGION SERV
 
 DUMP_VARS="SERVICE_ID SERVICE_NAME INSTANCE_NAME DATABASE_NAME PROJECT_ID REGION NETWORK
            TFSTATE_BUCKET TFSTATE_PREFIX OUTPUT_DIR TOFU_MODULE_DIR TOFU_INIT_VARIABLES TOFU_VARIABLES
-           LINK_ID LINK_USERNAME LINK_ACCESS_LEVEL"
+           LINK_ID LINK_USERNAME LINK_ACCESS_LEVEL TOFU_PROTECTED_TYPES"
 
 # run_bc <values_file> <context_json> [VAR=value ...]
 # Sources build_context in a subshell, with stub np on PATH. Its own output
@@ -377,11 +377,34 @@ assert_eq "false" "$(printf '%s' "$LBL" | jq -r 'has("_underscore")')" "a key st
 LABEL_RULES='all(to_entries[]; (.key | test("^[a-z][a-z0-9_-]{0,62}$")) and (.value | test("^[a-z0-9_-]{0,63}$")))'
 assert_eq "true" "$(printf '%s' "$LBL" | jq -r "$LABEL_RULES")" "every remaining label satisfies the GCP label rules"
 
+echo "== postgres_version can go up on update, never down =="
+STORED='{"database_name":"orders","instance_name":"orders-db-9f8e7d6c","postgres_version":"16","tier":"db-g1-small","disk_size_gb":10,"backup_retention_days":7,"high_availability":false}'
+# upd <stored attributes JSON> <parameters JSON> — an update notification.
+upd() { ctx create.json ".type = \"update\" | .service.attributes = $1 | .parameters = $2"; }
+UP_OUT=$(run_bc "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"17"}')")
+assert_eq "17" "$(get "$UP_OUT" TOFU_VARIABLES | jq -r '.postgres_version')" "16 -> 17 is passed to tofu"
+expect_ok "an update that keeps 16 passes" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"16"}')"
+expect_reject "16 -> 15 is refused before tofu" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"15"}')"
+assert_contains "$(cat "$TMP/bc.out")" "cannot go down from 16 to 15" "error names both versions"
+
+echo "== a version upgrade runs on its own update =="
+expect_reject "version + tier in one update is refused" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"17","tier":"db-f1-micro"}')"
+assert_contains "$(cat "$TMP/bc.out")" "together with: tier" "error names the other attribute"
+expect_ok "tier alone, same version, passes" "$TMP/values.yaml" "$(upd "$STORED" '{"tier":"db-f1-micro"}')"
+
+echo "== no stored version on update leaves a WARN =="
+run_bc "$TMP/values.yaml" "$(upd '{"database_name":"orders"}' '{"postgres_version":"17"}')" >/dev/null || true
+assert_contains "$(cat "$TMP/bc.out")" "WARN: no numeric postgres_version stored" "the skipped check is logged"
+
+echo "== protected types are exported for service actions only =="
+assert_contains "$(get "$UP_OUT" TOFU_PROTECTED_TYPES)" "google_sql_database_instance" "service update protects the instance"
+
 echo "== link action derives a stable role name =="
 LINK_ENV=$(run_bc "$TMP/values.yaml" "$(ctx link.json)")
 assert_eq "eeeeeeee-1111-2222-3333-444444444444" "$(get "$LINK_ENV" LINK_ID)" "LINK_ID parsed"
 assert_eq "u_conciliation_api_eeeeeeee" "$(get "$LINK_ENV" LINK_USERNAME)" "username derived from the app slug and the link id"
 assert_eq "admin" "$(get "$LINK_ENV" LINK_ACCESS_LEVEL)" "access level from link parameters"
+assert_eq "" "$(get "$LINK_ENV" TOFU_PROTECTED_TYPES)" "link actions keep do_tofu's plain apply"
 assert_eq "conciliation-db-9f8e7d6c" "$(get "$LINK_ENV" INSTANCE_NAME)" "link reuses the stored instance name"
 assert_eq "cloud-sql-postgresql/$SID/deployment" "$(get "$LINK_ENV" TFSTATE_PREFIX)" "link sees the service's deployment prefix"
 assert_contains "$(grep 'provider list' "$TMP/np.log" | tail -1)" "--nrn organization=11111111:account=2097086864:namespace=55555555" \

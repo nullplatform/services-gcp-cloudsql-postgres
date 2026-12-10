@@ -38,6 +38,16 @@ assert_eq "GCP" "$(jq -r '.selectors.provider' "$SERVICE_SPEC" 2>/dev/null)" "se
 assert_eq "Database" "$(jq -r '.selectors.category' "$SERVICE_SPEC" 2>/dev/null)" "service category selector"
 assert_eq "database-user" "$(jq -r '.available_links | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service declares the database-user link"
 assert_eq "database-user" "$(jq -r '.slug' "$LINK_SPEC" 2>/dev/null)" "link slug"
+
+echo "== custom actions =="
+assert_eq "run-ddl-query,run-dml-query" "$(jq -r '.available_actions | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service declares the two query actions"
+for act in run-ddl-query run-dml-query; do
+  f="$SERVICE_PATH/specs/actions/$act.json.tpl"
+  assert_eq "$act" "$(jq -r '.slug' "$f" 2>/dev/null)" "$act spec slug"
+  assert_eq "custom" "$(jq -r '.type' "$f" 2>/dev/null)" "$act is a custom action"
+  assert_eq "query" "$(jq -r '.parameters.schema.required | join(",")' "$f" 2>/dev/null)" "$act requires query"
+  assert_eq "present" "$([ -f "$SERVICE_PATH/workflows/$act.yaml" ] && echo present || echo absent)" "$act workflow exists"
+done
 assert_eq "GCP" "$(jq -r '.selectors.provider' "$LINK_SPEC" 2>/dev/null)" "link provider selector"
 
 echo "== service attributes are exactly the expected set =="
@@ -47,8 +57,11 @@ assert_eq "backup_retention_days connection_name database_name disk_size_gb high
 echo "== the service required array is exactly the one input with no safe default =="
 assert_eq "database_name" "$(jq -r '.attributes.schema.required | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service required array"
 
+echo "== postgres_version can be raised on update (build_context and do_tofu refuse a downgrade) =="
+assert_eq "create,update" "$(p postgres_version '.editableOn | join(",")')" "postgres_version editable on create and update"
+
 echo "== immutable inputs are editable on create only =="
-for a in database_name postgres_version; do
+for a in database_name; do
   assert_eq "create" "$(p "$a" '.editableOn | join(",")')" "$a editable on create only"
 done
 for a in tier disk_size_gb backup_retention_days high_availability; do
@@ -112,7 +125,7 @@ for scope in $(jq -r '.. | objects | select(has("scope")) | .scope' "$SERVICE_SP
 done
 
 echo "== link attributes =="
-assert_eq "access_level jdbc_url password username" "$(jq -r '.attributes.schema.properties | keys | join(" ")' "$LINK_SPEC" 2>/dev/null)" "link attribute set"
+assert_eq "access_level jdbc_url password postgres_url username" "$(jq -r '.attributes.schema.properties | keys | join(" ")' "$LINK_SPEC" 2>/dev/null)" "link attribute set"
 assert_eq "admin" "$(lp access_level '.default')" "access_level default"
 assert_eq "read,read-write,admin" "$(lp access_level '.enum | join(",")')" "access_level enum"
 assert_eq "create,update" "$(lp access_level '.editableOn | join(",")')" "access_level editable on create and update"
@@ -125,13 +138,15 @@ echo "== link outputs land on the fixed DATABASE_* names the consuming apps read
 assert_eq "DATABASE_USER"     "$(lp username '.export.target')" "username -> DATABASE_USER"
 assert_eq "DATABASE_PASSWORD" "$(lp password '.export.target')" "password -> DATABASE_PASSWORD"
 assert_eq "DATABASE_URL"      "$(lp jdbc_url '.export.target')" "jdbc_url -> DATABASE_URL"
-for a in username password jdbc_url; do
+assert_eq "DATABASE_POSTGRES_URL" "$(lp postgres_url '.export.target')" "postgres_url -> DATABASE_POSTGRES_URL"
+for a in username password jdbc_url postgres_url; do
   assert_eq "environment_variable" "$(lp "$a" '.export.type')" "$a exported as an environment variable"
   assert_eq "0" "$(lp "$a" '.editableOn | length')" "$a is not editable"
 done
 assert_eq "true"  "$(lp password '.export.secret')" "password exported as secret"
 assert_eq "false" "$(lp username '.export.secret')" "username is not a secret"
 assert_eq "false" "$(lp jdbc_url '.export.secret')" "jdbc_url is not a secret"
+assert_eq "true"  "$(lp postgres_url '.export.secret')" "postgres_url (credentials inside) exported as secret"
 
 echo "== the link must not re-export service attributes =="
 for a in hostname port database_name; do

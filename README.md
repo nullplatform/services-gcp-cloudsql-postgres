@@ -60,7 +60,7 @@ Exposed in the nullplatform UI when creating/updating the service:
 | Parameter | Type | Default | Allowed Values | Editable After Create |
 |---|---|---|---|---|
 | `database_name` | string | — (required) | `^[a-z][a-z0-9_]{0,62}$` | No |
-| `postgres_version` | string | `16` | `15`, `16`, `17` | No |
+| `postgres_version` | string | `16` | `15`, `16`, `17` | Up only, in its own update |
 | `tier` | string | `db-g1-small` | `db-f1-micro`, `db-g1-small`, `db-custom-1-3840`, `db-custom-2-7680`, `db-custom-4-16384` | Yes |
 | `disk_size_gb` | number | `10` | 10–1024 | Yes (grow only) |
 | `backup_retention_days` | number | `7` | 1–365 daily backups | Yes |
@@ -119,6 +119,9 @@ connectors take, for applications that prefer them.
 | `username` | `DATABASE_USER` | plain | The link's role, `u_<app>_<link id prefix>` |
 | `password` | `DATABASE_PASSWORD` | secret | Its password, 32 alphanumerics |
 | `jdbc_url` | `DATABASE_URL` | plain | `jdbc:postgresql://<private ip>:5432/<db>?sslmode=require`, no credentials |
+| `postgres_url` | `DATABASE_POSTGRES_URL` | secret | `postgresql://<user>:<password>@<private ip>:5432/<db>?sslmode=require`, for drivers that take one URL and no JDBC (Node `pg`, Prisma, psql) |
+
+Existing links get `postgres_url` on their next `link-update`, which re-runs the outputs step; the password does not change.
 
 The link uses `export.target` to fix these names instead of the
 `{LINK}_...` convention, so an application reads them with no mapping. The
@@ -130,12 +133,31 @@ links to two instances would both try to export `DATABASE_URL`.
 | Workflow | Trigger | What It Does |
 |---|---|---|
 | `create` | Service created | Creates the instance, the database and the administrator user |
-| `update` | Service updated | Re-applies tier, disk size, backup retention and HA |
+| `update` | Service updated | Raises the PostgreSQL major version (in place, in its own update, never down), or re-applies tier, disk size, backup retention and HA. Applies a checked plan: refuses any plan that destroys the instance or its database |
 | `delete` | Service deleted | **Destroys the instance**, its database, its backups and all data |
 | `link` | Application linked | Creates the role with its grants |
 | `link-update` | Link updated | Reapplies the grants after an `access_level` change; password unchanged |
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
 | `read` | Read action | Reports current attributes; touches nothing in GCP |
+| `run-ddl-query` | Custom action | Runs a DDL statement (CREATE, ALTER, DROP, TRUNCATE) as the administrator |
+| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE) as the query role `u_query_dml`; a SELECT returns its rows as JSON |
+
+The two query actions check the statement type first and run `psql` from the
+worker pod over TLS on the private IP, like the link workflows.
+
+- **DML** connects as `u_query_dml`, a role with the grants of a `read-write`
+  link (rows of every table in `public`, no schema changes, none of the
+  administrator's privileges). The `permissions/` module creates it on the
+  first DML action of a service and refreshes its grants on every later one,
+  in its own state (`<service>/query-roles/dml`); the deployment state is not
+  touched, so existing services need nothing else.
+- **DDL** connects as the administrator, because `ALTER` and `DROP` need the
+  table's owner. The statement checks refuse anything on roles, privileges,
+  functions and procedures, but they are a guardrail, not a permission
+  boundary.
+
+Gate both with an approval: they are `service:action:create` approvals whose
+action slug is `run-ddl-query` or `run-dml-query`.
 
 ## Requirements
 
@@ -186,9 +208,10 @@ Access is left to the network layer that owns the VPC.
   Dockerfile's `TOFU_VERSION`. `do_tofu` keeps a download fallback for agents
   without it, but the packaged deployment never uses it.
 - `bash`, `jq`, `np` and `curl` ship in the `worker-bridge` base image.
-- **No `gcloud`, no `psql`**: the google provider uses Application Default
-  Credentials, and roles and grants are managed by the `cyrilgdn/postgresql`
+- **`psql`** (Alpine `postgresql-client`), baked into the image for the two
+  query actions. Roles and grants still go through the `cyrilgdn/postgresql`
   Terraform provider over TLS.
+- **No `gcloud`**: the google provider uses Application Default Credentials.
 
 ## Configuration
 
