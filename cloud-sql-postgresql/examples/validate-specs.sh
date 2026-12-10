@@ -125,7 +125,7 @@ for scope in $(jq -r '.. | objects | select(has("scope")) | .scope' "$SERVICE_SP
 done
 
 echo "== link attributes =="
-assert_eq "access_level jdbc_url password username" "$(jq -r '.attributes.schema.properties | keys | join(" ")' "$LINK_SPEC" 2>/dev/null)" "link attribute set"
+assert_eq "access_level jdbc_url password postgres_url username" "$(jq -r '.attributes.schema.properties | keys | join(" ")' "$LINK_SPEC" 2>/dev/null)" "link attribute set"
 assert_eq "admin" "$(lp access_level '.default')" "access_level default"
 assert_eq "read,read-write,admin" "$(lp access_level '.enum | join(",")')" "access_level enum"
 assert_eq "create,update" "$(lp access_level '.editableOn | join(",")')" "access_level editable on create and update"
@@ -138,13 +138,15 @@ echo "== link outputs land on the fixed DATABASE_* names the consuming apps read
 assert_eq "DATABASE_USER"     "$(lp username '.export.target')" "username -> DATABASE_USER"
 assert_eq "DATABASE_PASSWORD" "$(lp password '.export.target')" "password -> DATABASE_PASSWORD"
 assert_eq "DATABASE_URL"      "$(lp jdbc_url '.export.target')" "jdbc_url -> DATABASE_URL"
-for a in username password jdbc_url; do
+assert_eq "DATABASE_POSTGRES_URL" "$(lp postgres_url '.export.target')" "postgres_url -> DATABASE_POSTGRES_URL"
+for a in username password jdbc_url postgres_url; do
   assert_eq "environment_variable" "$(lp "$a" '.export.type')" "$a exported as an environment variable"
   assert_eq "0" "$(lp "$a" '.editableOn | length')" "$a is not editable"
 done
 assert_eq "true"  "$(lp password '.export.secret')" "password exported as secret"
 assert_eq "false" "$(lp username '.export.secret')" "username is not a secret"
 assert_eq "false" "$(lp jdbc_url '.export.secret')" "jdbc_url is not a secret"
+assert_eq "true"  "$(lp postgres_url '.export.secret')" "postgres_url (credentials inside) exported as secret"
 
 echo "== the link must not re-export service attributes =="
 for a in hostname port database_name; do
