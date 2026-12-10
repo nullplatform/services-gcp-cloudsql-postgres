@@ -38,6 +38,16 @@ assert_eq "GCP" "$(jq -r '.selectors.provider' "$SERVICE_SPEC" 2>/dev/null)" "se
 assert_eq "Database" "$(jq -r '.selectors.category' "$SERVICE_SPEC" 2>/dev/null)" "service category selector"
 assert_eq "database-user" "$(jq -r '.available_links | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service declares the database-user link"
 assert_eq "database-user" "$(jq -r '.slug' "$LINK_SPEC" 2>/dev/null)" "link slug"
+
+echo "== custom actions =="
+assert_eq "run-ddl-query,run-dml-query" "$(jq -r '.available_actions | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service declares the two query actions"
+for act in run-ddl-query run-dml-query; do
+  f="$SERVICE_PATH/specs/actions/$act.json.tpl"
+  assert_eq "$act" "$(jq -r '.slug' "$f" 2>/dev/null)" "$act spec slug"
+  assert_eq "custom" "$(jq -r '.type' "$f" 2>/dev/null)" "$act is a custom action"
+  assert_eq "query" "$(jq -r '.parameters.schema.required | join(",")' "$f" 2>/dev/null)" "$act requires query"
+  assert_eq "present" "$([ -f "$SERVICE_PATH/workflows/$act.yaml" ] && echo present || echo absent)" "$act workflow exists"
+done
 assert_eq "GCP" "$(jq -r '.selectors.provider' "$LINK_SPEC" 2>/dev/null)" "link provider selector"
 
 echo "== service attributes are exactly the expected set =="

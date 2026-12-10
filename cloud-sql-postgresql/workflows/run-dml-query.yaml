@@ -1,0 +1,68 @@
+# Runs a DML statement against the service database (custom action
+# run-dml-query) as the query role u_query_dml, which has the read-write grants
+# of a link, not the administrator's privileges. The query is checked for its
+# type before anything connects. The role is created by the first DML action on
+# a service and refreshed by every later one (permissions/ module, own state).
+#
+# No credential step: the worker runs as the agent's Kubernetes service account,
+# which Workload Identity Federation maps to the GCP permissions the install
+# grants it. The tofu step needs the tfstate bucket and the instance's private IP.
+provider_categories:
+  - cloud-providers
+
+steps:
+  - name: build context
+    type: script
+    file: $SERVICE_PATH/scripts/build_context
+    output:
+      - name: OUTPUT_DIR
+        type: environment
+      - name: TOFU_MODULE_DIR
+        type: environment
+      - name: TFSTATE_BUCKET
+        type: environment
+      - name: TFSTATE_PREFIX
+        type: environment
+
+  - name: validate query type
+    type: script
+    file: $SERVICE_PATH/scripts/validate_query_type
+    configuration:
+      QUERY_TYPE: dml
+    output:
+      - name: QUERY
+        type: environment
+      - name: QUERY_TYPE
+        type: environment
+      - name: IS_SELECT_QUERY
+        type: environment
+
+  - name: build query role context
+    type: script
+    file: $SERVICE_PATH/scripts/build_query_role_context
+    output:
+      - name: OUTPUT_DIR
+        type: environment
+      - name: TOFU_MODULE_DIR
+        type: environment
+      - name: TOFU_INIT_VARIABLES
+        type: environment
+      - name: TOFU_VARIABLES
+        type: environment
+
+  - name: tofu
+    type: script
+    file: $SERVICE_PATH/scripts/do_tofu
+    configuration:
+      TOFU_ACTION: apply
+
+  - name: run query
+    type: script
+    file: $SERVICE_PATH/scripts/run_query
+    output:
+      - name: QUERY_OUTPUT_FILE
+        type: environment
+
+  - name: emit result
+    type: script
+    file: $SERVICE_PATH/scripts/emit_query_result
