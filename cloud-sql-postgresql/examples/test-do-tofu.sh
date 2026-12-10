@@ -136,4 +136,59 @@ echo "== a value that looks like a flag stays data =="
 assert_eq "tofu apply -auto-approve -var-file=terraform.tfvars.json" "$(grep '^tofu apply' "$TMP/tofu.log")" "apply argv is fixed"
 assert_eq "x -destroy -var-file=/etc/passwd" "$(jq -r '.database_name' "$TMP/out-flag/terraform.tfvars.json")" "the value lands in the tfvars file verbatim"
 
+# plan_with <type> <actions JSON> — a one-resource plan, as `tofu show -json` prints it.
+plan_with() {
+  jq -nc --arg t "$1" --argjson a "$2" \
+    '{resource_changes: [{address: ($t + ".x"), type: $t, change: {actions: $a}}]}'
+}
+
+echo "== without TOFU_PROTECTED_TYPES (link actions) apply runs directly =="
+: > "$TMP/tofu.log"
+run_do_tofu apply
+assert_eq "0" "$(grep -c "^tofu plan" "$TMP/tofu.log" || true)" "no plan without protected types"
+
+export TOFU_PROTECTED_TYPES='["google_sql_database_instance","google_sql_database"]'
+
+echo "== apply checks a saved plan, then applies exactly that plan =="
+: > "$TMP/tofu.log"
+run_do_tofu apply
+LOG=$(cat "$TMP/tofu.log")
+assert_contains "$LOG" "plan -input=false -out=tfplan -var-file=terraform.tfvars.json" "plans into a file first"
+assert_contains "$LOG" "show -json tfplan" "reads the saved plan"
+assert_contains "$LOG" "apply -auto-approve -input=false tfplan" "applies the saved plan, not a fresh one"
+assert_eq "absent" "$([ -e "$TMP/out/tfplan" ] && echo present || echo absent)" "the saved plan (secrets in clear text) is removed"
+
+echo "== an in-place version upgrade is applied =="
+: > "$TMP/tofu.log"
+export TOFU_STUB_PLAN_JSON
+TOFU_STUB_PLAN_JSON=$(plan_with google_sql_database_instance '["update"]')
+run_do_tofu apply && RC=0 || RC=$?
+assert_eq "0" "$RC" "an update-in-place plan on the instance passes"
+
+echo "== a plan that replaces the instance is refused =="
+: > "$TMP/tofu.log"
+TOFU_STUB_PLAN_JSON=$(plan_with google_sql_database_instance '["delete","create"]')
+run_do_tofu apply && RC=0 || RC=$?
+assert_eq "1" "$RC" "do_tofu fails when the plan replaces the instance"
+assert_eq "0" "$(grep -c "^tofu apply" "$TMP/tofu.log" || true)" "tofu apply never runs"
+
+echo "== a plan that destroys the database is refused =="
+: > "$TMP/tofu.log"
+TOFU_STUB_PLAN_JSON=$(plan_with google_sql_database '["delete"]')
+run_do_tofu apply && RC=0 || RC=$?
+assert_eq "1" "$RC" "do_tofu fails when the plan destroys the database"
+
+echo "== replacing an unprotected resource (the admin user) is still applied =="
+TOFU_STUB_PLAN_JSON=$(plan_with google_sql_user '["delete","create"]')
+run_do_tofu apply && RC=0 || RC=$?
+assert_eq "0" "$RC" "a user replacement passes"
+
+echo "== destroy is not routed through the plan check =="
+: > "$TMP/tofu.log"
+TOFU_STUB_PLAN_JSON=$(plan_with google_sql_database_instance '["delete"]')
+run_do_tofu destroy && RC=0 || RC=$?
+assert_eq "0" "$RC" "destroy still runs"
+assert_eq "0" "$(grep -c "^tofu plan" "$TMP/tofu.log" || true)" "no plan on destroy"
+unset TOFU_STUB_PLAN_JSON TOFU_PROTECTED_TYPES
+
 finish_tests
