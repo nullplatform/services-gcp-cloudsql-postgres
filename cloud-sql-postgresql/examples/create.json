@@ -11,7 +11,7 @@
     "status": "pending",
     "type": "create",
     "parameters": {
-      "database_name": "conciliation",
+      "database_name": "orders",
       "postgres_version": "17",
       "tier": "db-custom-1-3840",
       "disk_size_gb": 20,
@@ -25,9 +25,9 @@
     },
     "service": {
       "id": "9f8e7d6c-1234-4321-abcd-000000000000",
-      "name": "Conciliation DB",
-      "slug": "conciliation-db",
-      "nrn": "organization=11111111:account=2097086864:namespace=55555555",
+      "name": "Orders DB",
+      "slug": "orders-db",
+      "nrn": "organization=11111111:account=22222222:namespace=55555555",
       "attributes": {},
       "specification": {
         "id": "cccccccc-1111-2222-3333-444444444444",
@@ -42,6 +42,6 @@
       "organization_id": "11111111",
       "organization": "implementations"
     },
-    "entity_nrn": "organization=11111111:account=2097086864:namespace=55555555"
+    "entity_nrn": "organization=11111111:account=22222222:namespace=55555555"
   }
 }

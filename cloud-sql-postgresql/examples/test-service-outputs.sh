@@ -31,16 +31,16 @@ run_write_outputs() {
 
 echo "== happy path patches every attribute =="
 : > "$TMP/np.log"
-OUT=$(run_write_outputs "10.20.0.5" "5432" "conciliation" "conciliation-db-9f8e7d6c" "np-services-test:us-east1:conciliation-db-9f8e7d6c" "np-services-test")
+OUT=$(run_write_outputs "10.20.0.5" "5432" "orders" "orders-db-9f8e7d6c" "np-services-test:us-east1:orders-db-9f8e7d6c" "np-services-test")
 NP_CALL=$(grep 'service patch' "$TMP/np.log" | head -1)
 assert_contains "$NP_CALL" "--id svc-42" "patches the right service"
 BODY=$(printf '%s' "$NP_CALL" | sed 's/.*--body //')
 assert_eq "10.20.0.5" "$(printf '%s' "$BODY" | jq -r '.attributes.hostname')" "hostname patched"
 assert_eq "5432" "$(printf '%s' "$BODY" | jq -r '.attributes.port')" "port patched"
 assert_eq "number" "$(printf '%s' "$BODY" | jq -r '.attributes.port | type')" "port patched as a number, matching the schema"
-assert_eq "conciliation" "$(printf '%s' "$BODY" | jq -r '.attributes.database_name')" "database_name patched"
-assert_eq "conciliation-db-9f8e7d6c" "$(printf '%s' "$BODY" | jq -r '.attributes.instance_name')" "instance_name patched (build_context reads it back)"
-assert_eq "np-services-test:us-east1:conciliation-db-9f8e7d6c" "$(printf '%s' "$BODY" | jq -r '.attributes.connection_name')" "connection_name patched"
+assert_eq "orders" "$(printf '%s' "$BODY" | jq -r '.attributes.database_name')" "database_name patched"
+assert_eq "orders-db-9f8e7d6c" "$(printf '%s' "$BODY" | jq -r '.attributes.instance_name')" "instance_name patched (build_context reads it back)"
+assert_eq "np-services-test:us-east1:orders-db-9f8e7d6c" "$(printf '%s' "$BODY" | jq -r '.attributes.connection_name')" "connection_name patched"
 assert_eq "np-services-test" "$(printf '%s' "$BODY" | jq -r '.attributes.project_id')" "project_id patched"
 assert_eq "connection_name database_name hostname instance_name port project_id" \
   "$(printf '%s' "$BODY" | jq -r '.attributes | keys | join(" ")')" "exactly the six service attributes, nothing else"
@@ -74,7 +74,7 @@ fi
 
 echo "== partial outputs: present values are patched, empty ones are not overwritten =="
 : > "$TMP/np.log"
-OUT=$(run_write_outputs "10.20.0.5" "" "" "conciliation-db-9f8e7d6c" "" "")
+OUT=$(run_write_outputs "10.20.0.5" "" "" "orders-db-9f8e7d6c" "" "")
 NP_CALL=$(grep 'service patch' "$TMP/np.log" | head -1)
 BODY=$(printf '%s' "$NP_CALL" | sed 's/.*--body //')
 assert_eq "hostname instance_name" "$(printf '%s' "$BODY" | jq -r '.attributes | keys | join(" ")')" \
