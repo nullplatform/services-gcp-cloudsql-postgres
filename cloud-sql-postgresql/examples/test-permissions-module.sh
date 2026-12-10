@@ -81,7 +81,13 @@ assert_eq "present" "$(grep -q 'sslmode=require' "$MODULE/locals.tf" 2>/dev/null
 assert_eq "absent" "$(sed 's/#.*//' "$MODULE/locals.tf" | grep 'jdbc_url' | grep -q 'password' && echo present || echo absent)" "jdbc_url embeds no password"
 
 echo "== outputs write_link_outputs depends on =="
-for o in username password jdbc_url; do
+echo "== the postgresql:// URL carries the link's credentials, TLS required, and is sensitive =="
+PG_URL=$(sed 's/#.*//' "$MODULE/locals.tf" | grep 'postgres_url =')
+assert_contains "$PG_URL" 'postgresql://${urlencode(postgresql_role.link.name)}:${urlencode(random_password.link.result)}@' "user and password in the URL"
+assert_contains "$PG_URL" "sslmode=require" "postgres_url has sslmode=require"
+assert_eq "present" "$(sed -n '/output "postgres_url"/,/^}/p' "$MODULE/outputs.tf" 2>/dev/null | grep -q 'sensitive   = true' && echo present || echo absent)" "postgres_url marked sensitive"
+
+for o in username password jdbc_url postgres_url; do
   assert_eq "present" "$(grep -q "output \"$o\"" "$MODULE/outputs.tf" 2>/dev/null && echo present || echo absent)" "output $o declared"
 done
 assert_eq "present" "$(sed -n '/output "password"/,/^}/p' "$MODULE/outputs.tf" 2>/dev/null | grep -q 'sensitive   = true' && echo present || echo absent)" "password marked sensitive"

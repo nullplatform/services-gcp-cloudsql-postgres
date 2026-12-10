@@ -9,6 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 SECRET="SUPERSECRETPASSWORD0123456789abcd"
 JDBC="jdbc:postgresql://10.20.0.5:5432/conciliation?sslmode=require"
+PGURL="postgresql://u_orders_api_eeeeeeee:${SECRET}@10.20.0.5:5432/orders?sslmode=require"
 
 run_write_link_outputs() {
   (
@@ -19,6 +20,7 @@ run_write_link_outputs() {
     export TOFU_STUB_OUTPUT_username="${1-}"
     export TOFU_STUB_OUTPUT_password="${2-}"
     export TOFU_STUB_OUTPUT_jdbc_url="${3-}"
+    export TOFU_STUB_OUTPUT_postgres_url="${4-}"
     # Debug-only outputs of the module; the step must never patch them.
     export TOFU_STUB_OUTPUT_hostname="10.20.0.5"
     export TOFU_STUB_OUTPUT_database_name="conciliation"
@@ -28,16 +30,17 @@ run_write_link_outputs() {
 
 echo "== happy path =="
 : > "$TMP/np.log"
-OUT=$(run_write_link_outputs "u_conciliation_api_eeeeeeee" "$SECRET" "$JDBC")
+OUT=$(run_write_link_outputs "u_conciliation_api_eeeeeeee" "$SECRET" "$JDBC" "$PGURL")
 NP_CALL=$(grep 'link patch' "$TMP/np.log" | head -1)
 assert_contains "$NP_CALL" "--id lnk-77" "patches the right link"
 BODY=$(printf '%s' "$NP_CALL" | sed 's/.*--body //')
 assert_eq "u_conciliation_api_eeeeeeee" "$(printf '%s' "$BODY" | jq -r '.attributes.username')" "username patched"
 assert_eq "$SECRET" "$(printf '%s' "$BODY" | jq -r '.attributes.password')" "password patched"
 assert_eq "$JDBC" "$(printf '%s' "$BODY" | jq -r '.attributes.jdbc_url')" "jdbc_url patched"
+assert_eq "$PGURL" "$(printf '%s' "$BODY" | jq -r '.attributes.postgres_url')" "postgres_url patched"
 
-echo "== only the three link-owned attributes are patched =="
-assert_eq "jdbc_url password username" "$(printf '%s' "$BODY" | jq -r '.attributes | keys | join(" ")')" "no service attributes duplicated onto the link"
+echo "== only the link-owned attributes are patched =="
+assert_eq "jdbc_url password postgres_url username" "$(printf '%s' "$BODY" | jq -r '.attributes | keys | join(" ")')" "no service attributes duplicated onto the link"
 
 echo "== the password is never printed to the log =="
 if printf '%s' "$OUT" | grep -q "SUPERSECRETPASSWORD"; then
