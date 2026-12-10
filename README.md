@@ -137,15 +137,24 @@ links to two instances would both try to export `DATABASE_URL`.
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
 | `read` | Read action | Reports current attributes; touches nothing in GCP |
 | `run-ddl-query` | Custom action | Runs a DDL statement (CREATE, ALTER, DROP, TRUNCATE) as the administrator |
-| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE); a SELECT returns its rows as JSON |
+| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE) as the query role `u_query_dml`; a SELECT returns its rows as JSON |
 
-The two query actions check the statement type first, read the connection from
-the deployment state and run `psql` from the worker pod over TLS on the private
-IP, like the link workflows. They run as the administrator, so gate them with an
-approval: they are `service:action:create` approvals whose action slug is
-`run-ddl-query` or `run-dml-query`. The statement checks are a guardrail, not a
-permission boundary; running the queries as a dedicated role with narrower
-privileges is planned as a follow-up.
+The two query actions check the statement type first and run `psql` from the
+worker pod over TLS on the private IP, like the link workflows.
+
+- **DML** connects as `u_query_dml`, a role with the grants of a `read-write`
+  link (rows of every table in `public`, no schema changes, none of the
+  administrator's privileges). The `permissions/` module creates it on the
+  first DML action of a service and refreshes its grants on every later one,
+  in its own state (`<service>/query-roles/dml`); the deployment state is not
+  touched, so existing services need nothing else.
+- **DDL** connects as the administrator, because `ALTER` and `DROP` need the
+  table's owner. The statement checks refuse anything on roles, privileges,
+  functions and procedures, but they are a guardrail, not a permission
+  boundary.
+
+Gate both with an approval: they are `service:action:create` approvals whose
+action slug is `run-ddl-query` or `run-dml-query`.
 
 ## Requirements
 

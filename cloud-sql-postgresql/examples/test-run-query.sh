@@ -1,5 +1,5 @@
 #!/bin/bash
-# run-ddl-query / run-dml-query: validate_query_type and run_admin_query with
+# run-ddl-query / run-dml-query: validate_query_type, build_query_role_context and run_query with
 # stubbed np, tofu and psql. Nothing connects anywhere.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,6 +12,7 @@ mkdir -p "$TMP/module"
 echo 'output "noop" { value = "noop" }' > "$TMP/module/main.tf"
 
 SECRET="s3cr3t-admin-pw"
+ROLE_SECRET="r0le-pw-not-admin"
 
 # run_query <query_type> <query> [extra env assignments...] — prints the exit code.
 run_query() {
@@ -27,8 +28,13 @@ run_query() {
     export TOFU_STUB_OUTPUT_hostname="10.0.0.5" TOFU_STUB_OUTPUT_port="5432"
     export TOFU_STUB_OUTPUT_database_name="appdb" TOFU_STUB_OUTPUT_admin_login="npadmin"
     export TOFU_STUB_OUTPUT_admin_password="$SECRET"
+    if [ "$qtype" = "dml" ]; then
+      # A DML runs in the query role's state: permissions/ outputs, no admin.
+      unset TOFU_STUB_OUTPUT_admin_login TOFU_STUB_OUTPUT_admin_password
+      export TOFU_STUB_OUTPUT_username="u_query_dml" TOFU_STUB_OUTPUT_password="$ROLE_SECRET"
+    fi
     for kv in "$@"; do export "${kv?}"; done
-    bash "$SERVICE_PATH/scripts/run_admin_query" > "$TMP/stdout.log" 2>&1
+    bash "$SERVICE_PATH/scripts/run_query" > "$TMP/stdout.log" 2>&1
   ) && echo 0 || echo 1
 }
 
@@ -49,6 +55,40 @@ assert_eq "absent" "$([ -e "$TMP/x.txt" ] || compgen -G "$TMP/query-output-*" >/
 echo "== a server notice does not end up in the result =="
 run_query dml 'SELECT 1' 'PSQL_STUB_OUTPUT=[{"a":1}]' 'PSQL_STUB_STDERR=NOTICE:  something' >/dev/null
 assert_eq '[{"a":1}]' "$(cat "$TMP/out/query-output-act-1.txt")" "only the rows are in the output file"
+
+echo "== a DML connects as the query role, never as the administrator =="
+run_query dml 'SELECT 1' >/dev/null
+assert_eq "1" "$(grep -c -- '-U u_query_dml ' "$TMP/psql.log")" "dml connects as u_query_dml"
+assert_eq "0" "$(grep -c -- '-U npadmin' "$TMP/psql.log" || true)" "dml never connects as the administrator"
+assert_eq "0" "$(cat "$TMP/stdout.log" "$TMP/np.log" "$TMP/psql.log" 2>/dev/null | grep -c "$ROLE_SECRET" || true)" "the role password reaches no log"
+assert_eq "1" "$(run_query dml 'SELECT 1' TOFU_STUB_OUTPUT_username= TOFU_STUB_OUTPUT_password= TOFU_STUB_OUTPUT_admin_login=npadmin "TOFU_STUB_OUTPUT_admin_password=$SECRET")" "a DML with no query role in its state fails"
+assert_eq "absent" "$([ -s "$TMP/psql.log" ] && echo present || echo absent)" "and does not fall back to the administrator"
+
+echo "== build_query_role_context =="
+# brc <context json> — runs the script, prints its exit code; exports land in $TMP/brc.env
+brc() {
+  rm -f "$TMP/brc.env" "$TMP/np-brc.log"
+  (
+    export PATH="$SCRIPT_DIR/stub-bin:$PATH" NP_STUB_LOG="$TMP/np-brc.log" SERVICE_PATH
+    export TFSTATE_BUCKET="tf-bucket" TFSTATE_PREFIX="cloud-sql-postgresql/svc-1/deployment"
+    export CONTEXT="$1"
+    # shellcheck source=/dev/null
+    source "$SERVICE_PATH/scripts/build_query_role_context" >/dev/null 2>&1
+    printf 'OUTPUT_DIR=%s\nTOFU_MODULE_DIR=%s\nTOFU_VARIABLES=%s\n' "$OUTPUT_DIR" "$TOFU_MODULE_DIR" "$TOFU_VARIABLES" > "$TMP/brc.env"
+  ) && echo 0 || echo 1
+}
+CTX='{"id":"act-9","service":{"id":"svc-1","attributes":{"hostname":"10.0.0.5"}}}'
+assert_eq "0" "$(brc "$CTX")" "prepares the query role run"
+BRC_DIR=$(sed -n 's/^OUTPUT_DIR=//p' "$TMP/brc.env")
+BRC_VARS=$(sed -n 's/^TOFU_VARIABLES=//p' "$TMP/brc.env")
+assert_eq "/tmp/np-query-act-9" "$BRC_DIR" "one working directory per action"
+assert_eq "$SERVICE_PATH/permissions" "$(sed -n 's/^TOFU_MODULE_DIR=//p' "$TMP/brc.env")" "uses the permissions module"
+assert_eq 'prefix = "cloud-sql-postgresql/svc-1/query-roles/dml"' "$(grep prefix "$BRC_DIR/backend.hcl")" "in its own state, next to the links"
+assert_eq "u_query_dml read-write cloud-sql-postgresql/svc-1/deployment" "$(jq -r '"\(.username) \(.access_level) \(.deployment_state_prefix)"' <<< "$BRC_VARS")" "read-write role that only reads the deployment state"
+rm -rf "$BRC_DIR"
+assert_eq "1" "$(brc '{"id":"act-9","service":{"id":"svc-1","attributes":{}}}')" "no hostname: refuses"
+assert_eq "1" "$(grep -c 'no instance to run the query against' "$TMP/np-brc.log")" "and says why in the action results"
+assert_eq "1" "$(brc '{"id":"../..","service":{"id":"svc-1","attributes":{"hostname":"10.0.0.5"}}}')" "an action id with no usable characters is refused"
 
 echo "== query output stays out of the log =="
 run_query dml 'SELECT 1' PSQL_STUB_OUTPUT=secret-row-value >/dev/null

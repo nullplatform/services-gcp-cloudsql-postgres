@@ -4,8 +4,9 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # validate_query_type — Checks the action's query against QUERY_TYPE before
 # anything connects to the database. Used by the run-ddl-query and
-# run-dml-query workflows. The query runs as the instance administrator, so
-# the check is an allowlist, statement by statement:
+# run-dml-query workflows. A DDL runs as the instance administrator and a DML
+# as the read-write query role (see run_query), and the check is an
+# allowlist, statement by statement:
 #
 #   ddl  every statement starts with CREATE, ALTER, DROP or TRUNCATE, and
 #        none touches roles, privileges, databases, extensions, server

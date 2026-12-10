@@ -2,20 +2,29 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# run_admin_query — Runs $QUERY against the service database as the instance
-# administrator. Used by the run-ddl-query and run-dml-query workflows, after
-# validate_query_type has checked and exported $QUERY.
+# run_query — Runs $QUERY against the service database. Used by the
+# run-ddl-query and run-dml-query workflows, after validate_query_type has
+# checked and exported $QUERY.
 #
-# The administrator password lives only in the deployment module's state (see
-# deployment/main.tf), so it is read here with "tofu output", the same state
-# the permissions module reads for link roles. It is passed to psql through
-# PGPASSWORD and never printed, written to the action results or to a file.
+# Who it connects as:
+#   ddl  the instance administrator, from the deployment state. ALTER and DROP
+#        need the table's owner, and the tables belong to the administrator
+#        or to the links' roles, so a less privileged role could not run the
+#        migrations this action is for.
+#   dml  the query role (u_query_dml, read-write grants), from the state that
+#        build_query_role_context and do_tofu prepared in OUTPUT_DIR. It
+#        cannot use the administrator's privileges.
+#
+# The password lives only in tofu state. It is read here with "tofu output",
+# passed to psql through PGPASSWORD and never printed, written to the action
+# results or to a file.
 #
 # psql connects from inside the worker pod, over TLS, to the instance's
 # private IP: like the link workflows, this needs the worker to run in the VPC
 # the instance is peered with (the agent's own cluster).
 #
-# Expected environment variables (from build_context and validate_query_type):
+# Expected environment variables (from build_context, build_query_role_context
+# and validate_query_type):
 #   OUTPUT_DIR, TOFU_MODULE_DIR, QUERY, QUERY_TYPE
 # Exports:
 #   QUERY_OUTPUT_FILE — psql's output, for emit_query_result
@@ -41,15 +50,20 @@ if [ ! -f backend.hcl ]; then
   exit 1
 fi
 
-echo "Reading the instance connection from the deployment state"
+echo "Reading the connection from the tofu state"
 tofu init -input=false -backend-config=backend.hcl >/dev/null
 OUTPUTS=$(tofu output -json)
 
 DB_HOST=$(echo "$OUTPUTS" | jq -r '.hostname.value // ""')
 DB_PORT=$(echo "$OUTPUTS" | jq -r '.port.value // 5432')
 DB_NAME=$(echo "$OUTPUTS" | jq -r '.database_name.value // ""')
-DB_USER=$(echo "$OUTPUTS" | jq -r '.admin_login.value // ""')
-DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.admin_password.value // ""')
+if [ "$QUERY_TYPE" = "dml" ]; then
+  DB_USER=$(echo "$OUTPUTS" | jq -r '.username.value // ""')
+  DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.password.value // ""')
+else
+  DB_USER=$(echo "$OUTPUTS" | jq -r '.admin_login.value // ""')
+  DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.admin_password.value // ""')
+fi
 unset OUTPUTS
 
 if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ] || [ -z "$DB_USER" ] || [ -z "$DB_PASSWORD" ]; then

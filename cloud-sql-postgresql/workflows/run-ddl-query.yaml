@@ -31,7 +31,7 @@ steps:
 
   - name: run query
     type: script
-    file: $SERVICE_PATH/scripts/run_admin_query
+    file: $SERVICE_PATH/scripts/run_query
     output:
       - name: QUERY_OUTPUT_FILE
         type: environment
