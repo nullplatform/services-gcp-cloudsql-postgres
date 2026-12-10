@@ -57,8 +57,11 @@ assert_eq "backup_retention_days connection_name database_name disk_size_gb high
 echo "== the service required array is exactly the one input with no safe default =="
 assert_eq "database_name" "$(jq -r '.attributes.schema.required | join(",")' "$SERVICE_SPEC" 2>/dev/null)" "service required array"
 
+echo "== postgres_version can be raised on update (build_context and do_tofu refuse a downgrade) =="
+assert_eq "create,update" "$(p postgres_version '.editableOn | join(",")')" "postgres_version editable on create and update"
+
 echo "== immutable inputs are editable on create only =="
-for a in database_name postgres_version; do
+for a in database_name; do
   assert_eq "create" "$(p "$a" '.editableOn | join(",")')" "$a editable on create only"
 done
 for a in tier disk_size_gb backup_retention_days high_availability; do

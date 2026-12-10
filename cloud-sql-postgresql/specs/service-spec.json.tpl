@@ -93,8 +93,8 @@
           "title": "PostgreSQL Version",
           "default": "16",
           "enum": ["15", "16", "17"],
-          "description": "Major version. Cannot be changed after creation: an in-place major upgrade is a Cloud SQL operation outside this service.",
-          "editableOn": ["create"],
+          "description": "Major version. Can be raised on update: an in-place upgrade that is irreversible and takes the instance offline while it runs. It can never be lowered, and it changes in its own update.",
+          "editableOn": ["create", "update"],
           "order": 2
         },
         "tier": {

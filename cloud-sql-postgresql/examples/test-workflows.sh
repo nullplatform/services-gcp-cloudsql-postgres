@@ -116,6 +116,8 @@ for v in $EXPORTED; do
   case "$v" in
     # Recomputed by build_context on every step that needs them.
     SERVICE_ID|SERVICE_NAME|NETWORK) continue ;;
+    # Service actions only: link actions keep do_tofu's plain apply.
+    TOFU_PROTECTED_TYPES) continue ;;
   esac
   assert_contains " $LINK_OUTS " " $v " "link declares $v"
 done
