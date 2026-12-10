@@ -41,4 +41,6 @@ module "publish" {
   image_repository = "nullplatform/agent-plugins/services/cloud-sql-postgresql"
   local_specs_path = abspath("${path.module}/..")
   available_links  = ["database-user"]
+  # The two custom actions of specs/actions/; default actions need no entry.
+  available_actions = ["run-ddl-query", "run-dml-query"]
 }

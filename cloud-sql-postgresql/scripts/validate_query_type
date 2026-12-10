@@ -1,0 +1,114 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# validate_query_type — Checks the action's query against QUERY_TYPE before
+# anything connects to the database. Used by the run-ddl-query and
+# run-dml-query workflows. A DDL runs as the instance administrator and a DML
+# as the read-write query role (see run_query), and the check is an
+# allowlist, statement by statement:
+#
+#   ddl  every statement starts with CREATE, ALTER, DROP or TRUNCATE, and
+#        none touches roles, privileges, databases, extensions, server
+#        settings or SECURITY DEFINER code
+#   dml  every statement starts with SELECT, INSERT, UPDATE, DELETE or WITH;
+#        a SELECT runs alone, and its rows come back as JSON
+#
+# Refused outright, whatever the type:
+#   - a backslash anywhere: psql runs meta-commands (\! runs a shell command
+#     in the worker pod) wherever they appear on a line
+#   - comments (-- and /* */): stripping them without parsing string
+#     literals would let "VALUES ('--'); DROP ..." hide a statement
+#
+# The text is then split on every ";". The split does not know about string
+# literals, so a ";" inside a string can only cut a statement in two (and the
+# piece that starts inside the string fails the check). It can never hide a
+# statement boundary: without comments or backslashes, a statement can only
+# start right after a real ";".
+#
+# The query is read from the action parameters in $CONTEXT as data: it never
+# goes through eval or the shell.
+#
+# Expected environment variables:
+#   QUERY_TYPE — "ddl" or "dml"
+#   CONTEXT    — the action notification (.parameters.query)
+# Exports:
+#   QUERY, QUERY_TYPE, IS_SELECT_QUERY
+# ---------------------------------------------------------------------------
+
+: "${QUERY_TYPE:?QUERY_TYPE is required (ddl or dml)}"
+
+QUERY=$(echo "${CONTEXT:-}" | jq -r '.parameters.query // ""')
+
+refuse() {
+  local msg="$1"
+  echo "ERROR: $msg" >&2
+  np service action update --results "$(jq -nc --arg e "$msg" '{error: $e, results: ""}')"
+  exit 1
+}
+
+[ -n "${QUERY//[[:space:]]/}" ] || refuse "The query is empty."
+
+case "$QUERY" in
+  *\\*) refuse "Backslashes are not allowed: psql would read them as meta-commands." ;;
+  *--*|*/\**) refuse "Comments (-- and /* */) are not allowed: remove them and run the statements alone." ;;
+esac
+
+case "$QUERY_TYPE" in
+  ddl) ALLOWED='CREATE|ALTER|DROP|TRUNCATE' ;;
+  dml) ALLOWED='SELECT|INSERT|UPDATE|DELETE|WITH' ;;
+  *)   echo "ERROR: unknown QUERY_TYPE='$QUERY_TYPE'" >&2; exit 1 ;;
+esac
+
+# Split into statements on every ";"; empty pieces (a trailing ";", blank
+# lines) are dropped. First keyword of each, upper case,
+# or "?" when a piece does not start with a word. jq ships in the base image.
+KEYWORDS=$(jq -rn --arg q "$QUERY" '
+  $q
+  | split(";")[]
+  | gsub("^\\s+"; "")
+  | select(length > 0)
+  | if test("^[A-Za-z]") then (capture("^(?<k>[A-Za-z]+)").k | ascii_upcase) else "?" end')
+
+# Schema DDL only: statements on roles, privileges, databases, extensions or
+# server settings, functions and procedures (their body runs later, unchecked),
+# and GRANT, REVOKE, AUTHORIZATION or UESCAPE anywhere in the text, are refused even though they
+# start with an allowed keyword. They change who can do what, not the schema.
+if [ "$QUERY_TYPE" = "ddl" ]; then
+  PRIVILEGED=$(jq -rn --arg q "$QUERY" '
+    $q | ascii_upcase | gsub("\\s+"; " ")
+    | [(scan("(CREATE|ALTER|DROP) (ROLE|USER|GROUP|DATABASE|EXTENSION|SYSTEM|SERVER|SUBSCRIPTION|PUBLICATION|EVENT TRIGGER|POLICY)") | join(" ")),
+       scan("ALTER DEFAULT PRIVILEGES"), scan("SECURITY DEFINER"), scan("OWNER TO"),
+       scan("\\b(GRANT|REVOKE|AUTHORIZATION|UESCAPE)\\b"),
+       (scan("CREATE (OR REPLACE )?(FUNCTION|PROCEDURE)") | map(select(. != null)) | join(" "))]
+    | flatten | unique | join(", ")')
+  [ -z "$PRIVILEGED" ] || refuse "Statements on roles, privileges, databases, extensions or server settings are not allowed here; found: $PRIVILEGED."
+fi
+
+[ -n "$KEYWORDS" ] || refuse "The query has no statement."
+
+while IFS= read -r kw; do
+  if ! [[ "$kw" =~ ^($ALLOWED)$ ]]; then
+    if [ "$QUERY_TYPE" = "ddl" ]; then
+      refuse "Only DDL statements (CREATE, ALTER, DROP, TRUNCATE) are allowed in this action; found '$kw'. Use run-dml-query for data."
+    else
+      refuse "Only DML statements (SELECT, INSERT, UPDATE, DELETE, WITH) are allowed in this action; found '$kw'. Use run-ddl-query for the schema."
+    fi
+  fi
+done <<< "$KEYWORDS"
+
+IS_SELECT_QUERY=false
+if [ "$QUERY_TYPE" = "dml" ] && [ "$(head -n 1 <<< "$KEYWORDS")" = "SELECT" ]; then
+  [ "$(wc -l <<< "$KEYWORDS" | tr -d ' ')" = "1" ] || refuse "A SELECT runs alone, in its own action."
+  # Wrap it so psql emits one JSON value. Trailing whitespace and ";" go
+  # first: a ";" inside the subquery is a syntax error.
+  while [[ "$QUERY" =~ [[:space:]\;]$ ]]; do QUERY="${QUERY%?}"; done
+  # The quotes are SQL, not shell: they reach psql as written.
+  # shellcheck disable=SC2089,SC2090
+  QUERY="SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) FROM ($QUERY) t;"
+  IS_SELECT_QUERY=true
+fi
+
+# shellcheck disable=SC2090
+export QUERY QUERY_TYPE IS_SELECT_QUERY
+echo "Query validated (type=$QUERY_TYPE, statements=$(wc -l <<< "$KEYWORDS" | tr -d ' '), is_select=$IS_SELECT_QUERY)."
