@@ -93,7 +93,7 @@ assert_eq "1" "$(brc '{"id":"../..","service":{"id":"svc-1","attributes":{"hostn
 echo "== query output stays out of the log =="
 run_query dml 'SELECT 1' PSQL_STUB_OUTPUT=secret-row-value >/dev/null
 assert_eq "0" "$(grep -c 'secret-row-value' "$TMP/stdout.log" || true)" "rows are not printed to the log"
-assert_eq "600" "$(stat -f '%Lp' "$TMP/out/query-output-act-1.txt" 2>/dev/null || stat -c '%a' "$TMP/out/query-output-act-1.txt")" "the output file is owner-only"
+assert_eq "600" "$(stat -c '%a' "$TMP/out/query-output-act-1.txt" 2>/dev/null || stat -f '%Lp' "$TMP/out/query-output-act-1.txt")" "the output file is owner-only"
 (
   export PATH="$SCRIPT_DIR/stub-bin:$PATH" NP_STUB_LOG="$TMP/np.log"
   export QUERY_OUTPUT_FILE="$TMP/out/query-output-act-1.txt" QUERY_TYPE=dml
