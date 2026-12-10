@@ -8,7 +8,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 SECRET="SUPERSECRETPASSWORD0123456789abcd"
-JDBC="jdbc:postgresql://10.20.0.5:5432/conciliation?sslmode=require"
+JDBC="jdbc:postgresql://10.20.0.5:5432/orders?sslmode=require"
 
 run_write_link_outputs() {
   (
@@ -21,18 +21,18 @@ run_write_link_outputs() {
     export TOFU_STUB_OUTPUT_jdbc_url="${3-}"
     # Debug-only outputs of the module; the step must never patch them.
     export TOFU_STUB_OUTPUT_hostname="10.20.0.5"
-    export TOFU_STUB_OUTPUT_database_name="conciliation"
+    export TOFU_STUB_OUTPUT_database_name="orders"
     bash "$SERVICE_PATH/scripts/write_link_outputs" 2>&1
   )
 }
 
 echo "== happy path =="
 : > "$TMP/np.log"
-OUT=$(run_write_link_outputs "u_conciliation_api_eeeeeeee" "$SECRET" "$JDBC")
+OUT=$(run_write_link_outputs "u_orders_api_eeeeeeee" "$SECRET" "$JDBC")
 NP_CALL=$(grep 'link patch' "$TMP/np.log" | head -1)
 assert_contains "$NP_CALL" "--id lnk-77" "patches the right link"
 BODY=$(printf '%s' "$NP_CALL" | sed 's/.*--body //')
-assert_eq "u_conciliation_api_eeeeeeee" "$(printf '%s' "$BODY" | jq -r '.attributes.username')" "username patched"
+assert_eq "u_orders_api_eeeeeeee" "$(printf '%s' "$BODY" | jq -r '.attributes.username')" "username patched"
 assert_eq "$SECRET" "$(printf '%s' "$BODY" | jq -r '.attributes.password')" "password patched"
 assert_eq "$JDBC" "$(printf '%s' "$BODY" | jq -r '.attributes.jdbc_url')" "jdbc_url patched"
 
@@ -61,7 +61,7 @@ fi
 
 echo "== username present but password empty: patch what is present =="
 : > "$TMP/np.log"
-OUT=$(run_write_link_outputs "u_conciliation_api_eeeeeeee" "" "$JDBC")
+OUT=$(run_write_link_outputs "u_orders_api_eeeeeeee" "" "$JDBC")
 NP_CALL=$(grep 'link patch' "$TMP/np.log" | head -1)
 BODY=$(printf '%s' "$NP_CALL" | sed 's/.*--body //')
 assert_eq "jdbc_url username" "$(printf '%s' "$BODY" | jq -r '.attributes | keys | join(" ")')" \

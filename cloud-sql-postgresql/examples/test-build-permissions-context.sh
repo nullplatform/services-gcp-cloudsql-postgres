@@ -72,7 +72,7 @@ assert_eq "$EXPECTED_KEYS" "$(printf '%s' "$TFVARS" | jq -r 'keys | join(" ")')"
 MODULE_VARS=$(grep -o '^variable "[a-z_]*"' "$SERVICE_PATH/permissions/variables.tf" | cut -d'"' -f2 | sort | tr '\n' ' ' | sed 's/ $//')
 assert_eq "$MODULE_VARS" "$EXPECTED_KEYS" "keys match permissions/variables.tf"
 assert_eq "$LID" "$(printf '%s' "$TFVARS" | jq -r '.link_id')" "link id passed through"
-assert_eq "u_conciliation_api_eeeeeeee" "$(printf '%s' "$TFVARS" | jq -r '.username')" "role name derived by build_context"
+assert_eq "u_orders_api_eeeeeeee" "$(printf '%s' "$TFVARS" | jq -r '.username')" "role name derived by build_context"
 assert_eq "admin" "$(printf '%s' "$TFVARS" | jq -r '.access_level')" "access level from link parameters"
 assert_eq "cloud-sql-postgresql/$SID/deployment" "$(printf '%s' "$TFVARS" | jq -r '.deployment_state_prefix')" "points the module at the instance's own state"
 assert_eq "np-services-tfstate" "$(printf '%s' "$TFVARS" | jq -r '.tfstate_bucket')" "state bucket passed through"

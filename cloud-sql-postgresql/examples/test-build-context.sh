@@ -100,8 +100,8 @@ echo "== create action =="
 ENV_OUT=$(run_bc "$TMP/values.yaml" "$(ctx create.json)")
 
 assert_eq "$SID" "$(get "$ENV_OUT" SERVICE_ID)" "SERVICE_ID parsed"
-assert_eq "conciliation-db-9f8e7d6c" "$(get "$ENV_OUT" INSTANCE_NAME)" "instance name derived from service name"
-assert_eq "conciliation" "$(get "$ENV_OUT" DATABASE_NAME)" "database name from parameters"
+assert_eq "orders-db-9f8e7d6c" "$(get "$ENV_OUT" INSTANCE_NAME)" "instance name derived from service name"
+assert_eq "orders" "$(get "$ENV_OUT" DATABASE_NAME)" "database name from parameters"
 assert_eq "np-services-test" "$(get "$ENV_OUT" PROJECT_ID)" "project from values.yaml"
 assert_eq "us-east1" "$(get "$ENV_OUT" REGION)" "region from values.yaml"
 assert_eq "np-services-tfstate" "$(get "$ENV_OUT" TFSTATE_BUCKET)" "uses the shared bucket, never creates one"
@@ -124,12 +124,12 @@ echo "== TOFU_VARIABLES is a JSON object matching the module's variables =="
 TFVARS=$(get "$ENV_OUT" TOFU_VARIABLES)
 tv() { printf '%s' "$TFVARS" | jq -r "$1"; }
 assert_eq "ok" "$(printf '%s' "$TFVARS" | jq -e . >/dev/null 2>&1 && echo ok || echo bad)" "TOFU_VARIABLES is valid JSON"
-assert_eq "conciliation-db-9f8e7d6c" "$(tv '.instance_name')" "tfvars instance_name"
+assert_eq "orders-db-9f8e7d6c" "$(tv '.instance_name')" "tfvars instance_name"
 assert_eq "$SID" "$(tv '.service_id')" "tfvars service_id"
 assert_eq "np-services-test" "$(tv '.project_id')" "tfvars project_id"
 assert_eq "us-east1" "$(tv '.region')" "tfvars region"
 assert_eq "projects/np-services-test/global/networks/pg-vpc" "$(tv '.network')" "tfvars network is the self link"
-assert_eq "conciliation" "$(tv '.database_name')" "tfvars database_name"
+assert_eq "orders" "$(tv '.database_name')" "tfvars database_name"
 assert_eq "17" "$(tv '.postgres_version')" "postgres_version from parameters"
 assert_eq "string" "$(tv '.postgres_version | type')" "postgres_version typed as string"
 assert_eq "db-custom-1-3840" "$(tv '.tier')" "tier from parameters"
@@ -147,7 +147,7 @@ MODULE_VARS=$(grep -o '^variable "[a-z_]*"' "$SERVICE_PATH/deployment/variables.
 assert_eq "$MODULE_VARS" "$(tv 'keys | sort | join(" ")')" "tfvars keys match deployment/variables.tf"
 
 echo "== defaults apply when neither attributes nor parameters set a value =="
-DEFAULTS=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.parameters = {"database_name":"conciliation"}')")
+DEFAULTS=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.parameters = {"database_name":"orders"}')")
 DTV=$(get "$DEFAULTS" TOFU_VARIABLES)
 assert_eq "16|db-g1-small|10|7|false" \
   "$(printf '%s' "$DTV" | jq -r '[.postgres_version, .tier, .disk_size_gb, .backup_retention_days, .high_availability] | map(tostring) | join("|")')" \
@@ -166,7 +166,7 @@ assert_eq "np provider list" "$(cut -d' ' -f1-3 "$TMP/np.log" | sort -u | tr '\n
 
 echo "== the provider lookup uses the service NRN and the cloud-providers category =="
 NP_CALL=$(grep 'provider list' "$TMP/np.log" | tail -1)
-assert_contains "$NP_CALL" "--nrn organization=11111111:account=2097086864:namespace=55555555" "looks up the service NRN"
+assert_contains "$NP_CALL" "--nrn organization=11111111:account=22222222:namespace=55555555" "looks up the service NRN"
 assert_contains "$NP_CALL" "--categories cloud-providers" "asks for cloud-providers"
 if [[ "$NP_CALL" == *"--limit"* ]]; then
   echo "  FAIL --limit passed with --categories (np rejects the combination)" >&2; FAILURES=$((FAILURES + 1))
@@ -176,7 +176,7 @@ fi
 
 echo "== attributes are merged with parameters, parameters winning =="
 MERGED=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update"
-  | .service.attributes = {"database_name":"conciliation","tier":"db-custom-2-7680","backup_retention_days":35}
+  | .service.attributes = {"database_name":"orders","tier":"db-custom-2-7680","backup_retention_days":35}
   | .parameters = {"tier":"db-g1-small"}')")
 MTV=$(get "$MERGED" TOFU_VARIABLES)
 assert_eq "db-g1-small" "$(printf '%s' "$MTV" | jq -r '.tier')" "parameter beats stored attribute"
@@ -188,8 +188,8 @@ echo "== a stored instance_name is stable and wins over a changed .service.name 
 # the moment someone renames the service instance in nullplatform.
 STABLE=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update"
   | .service.name = "Totally Renamed Service"
-  | .service.attributes = {"instance_name":"conciliation-db-9f8e7d6c","database_name":"conciliation"}')")
-assert_eq "conciliation-db-9f8e7d6c" "$(get "$STABLE" INSTANCE_NAME)" \
+  | .service.attributes = {"instance_name":"orders-db-9f8e7d6c","database_name":"orders"}')")
+assert_eq "orders-db-9f8e7d6c" "$(get "$STABLE" INSTANCE_NAME)" \
   "stored instance_name wins over a freshly-computed name from the changed service name"
 
 echo "== a corrupted stored instance_name is rejected, not passed to tofu =="
@@ -205,7 +205,7 @@ DIGIT=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.service.name = "2024 Ledg
 assert_eq "nppg-2024-ledger-9f8e7d6c" "$(get "$DIGIT" INSTANCE_NAME)" "instance name starts with a letter"
 
 echo "== invalid parameters are rejected =="
-reject '{"database_name":"Conciliation"}'          "uppercase database_name rejected"
+reject '{"database_name":"Orders"}'          "uppercase database_name rejected"
 reject '{"database_name":"1db"}'                   "database_name starting with a digit rejected"
 reject '{"database_name":"db; drop table x"}'      "database_name with SQL rejected"
 reject '{"database_name":"db-name"}'               "database_name with a hyphen rejected"
@@ -313,7 +313,7 @@ run_bc "$NO_RN" "$(ctx create.json)" SERVICES_GCP_REGION=us-east1 >/dev/null && 
 assert_eq "1" "$RC" "create without a network fails"
 assert_contains "$(cat "$TMP/bc.out")" "network is not set" "error names network"
 expect_reject "update without region or network fails" "$NO_RN" \
-  "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"conciliation"}')"
+  "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"orders"}')"
 NO_RN_DEL=$(run_bc "$NO_RN" "$(ctx create.json '.type = "delete"')") && RC=0 || RC=$?
 assert_eq "0" "$RC" "delete needs neither region nor network"
 assert_eq "" "$(get "$NO_RN_DEL" NETWORK)" "no network on delete stays empty, not a half-built self link"
@@ -339,8 +339,8 @@ for v in database_name region network; do
 done
 assert_eq "" "$(get "$BARE_DEL" DATABASE_NAME)" "the exported DATABASE_NAME stays empty: placeholders live in the tfvars only"
 assert_eq "" "$(get "$BARE_DEL" REGION)" "the exported REGION stays empty"
-STORED_DEL=$(run_bc "$NO_RN" "$(ctx create.json '.type = "delete" | .parameters = {} | .service.attributes = {"database_name":"conciliation"}')" SERVICES_GCP_REGION=us-east1 SERVICES_GCP_NETWORK=v)
-assert_eq "conciliation" "$(get "$STORED_DEL" TOFU_VARIABLES | jq -r .database_name)" "a stored database_name wins over the placeholder"
+STORED_DEL=$(run_bc "$NO_RN" "$(ctx create.json '.type = "delete" | .parameters = {} | .service.attributes = {"database_name":"orders"}')" SERVICES_GCP_REGION=us-east1 SERVICES_GCP_NETWORK=v)
+assert_eq "orders" "$(get "$STORED_DEL" TOFU_VARIABLES | jq -r .database_name)" "a stored database_name wins over the placeholder"
 assert_eq "us-east1" "$(get "$STORED_DEL" TOFU_VARIABLES | jq -r .region)" "a configured region wins over the placeholder"
 expect_reject "create still refuses an empty database_name" "$TMP/values.yaml" "$(ctx create.json '.parameters = {} | .service.attributes = {}')"
 
@@ -380,11 +380,11 @@ assert_eq "true" "$(printf '%s' "$LBL" | jq -r "$LABEL_RULES")" "every remaining
 echo "== link action derives a stable role name =="
 LINK_ENV=$(run_bc "$TMP/values.yaml" "$(ctx link.json)")
 assert_eq "eeeeeeee-1111-2222-3333-444444444444" "$(get "$LINK_ENV" LINK_ID)" "LINK_ID parsed"
-assert_eq "u_conciliation_api_eeeeeeee" "$(get "$LINK_ENV" LINK_USERNAME)" "username derived from the app slug and the link id"
+assert_eq "u_orders_api_eeeeeeee" "$(get "$LINK_ENV" LINK_USERNAME)" "username derived from the app slug and the link id"
 assert_eq "admin" "$(get "$LINK_ENV" LINK_ACCESS_LEVEL)" "access level from link parameters"
-assert_eq "conciliation-db-9f8e7d6c" "$(get "$LINK_ENV" INSTANCE_NAME)" "link reuses the stored instance name"
+assert_eq "orders-db-9f8e7d6c" "$(get "$LINK_ENV" INSTANCE_NAME)" "link reuses the stored instance name"
 assert_eq "cloud-sql-postgresql/$SID/deployment" "$(get "$LINK_ENV" TFSTATE_PREFIX)" "link sees the service's deployment prefix"
-assert_contains "$(grep 'provider list' "$TMP/np.log" | tail -1)" "--nrn organization=11111111:account=2097086864:namespace=55555555" \
+assert_contains "$(grep 'provider list' "$TMP/np.log" | tail -1)" "--nrn organization=11111111:account=22222222:namespace=55555555" \
   "link resolves placement from the service NRN"
 
 echo "== a stored username wins over a recomputed one =="
@@ -405,7 +405,7 @@ done
 
 echo "== a username in .parameters never overrides the stored or derived one =="
 PARAM_USER=$(run_bc "$TMP/values.yaml" "$(ctx link.json '.parameters.username = "npadmin"')")
-assert_eq "u_conciliation_api_eeeeeeee" "$(get "$PARAM_USER" LINK_USERNAME)" "parameters.username ignored on a new link"
+assert_eq "u_orders_api_eeeeeeee" "$(get "$PARAM_USER" LINK_USERNAME)" "parameters.username ignored on a new link"
 PARAM_USER2=$(run_bc "$TMP/values.yaml" "$(ctx link.json '.type = "update" | .link.attributes = {"username":"u_kept_role"} | .parameters.username = "u_other_link_role"')")
 assert_eq "u_kept_role" "$(get "$PARAM_USER2" LINK_USERNAME)" "parameters.username ignored on an update"
 
@@ -415,10 +415,10 @@ for reserved in npadmin postgres cloudsqlsuperuser; do
 done
 
 echo "== an instance_name in .parameters never retargets the instance =="
-PARAM_INST=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"conciliation","instance_name":"conciliation-db-9f8e7d6c"} | .parameters.instance_name = "victim-prod-db"')")
-assert_eq "conciliation-db-9f8e7d6c" "$(get "$PARAM_INST" INSTANCE_NAME)" "stored instance_name kept"
+PARAM_INST=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"orders","instance_name":"orders-db-9f8e7d6c"} | .parameters.instance_name = "victim-prod-db"')")
+assert_eq "orders-db-9f8e7d6c" "$(get "$PARAM_INST" INSTANCE_NAME)" "stored instance_name kept"
 PARAM_INST2=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.parameters.instance_name = "victim-prod-db"')")
-assert_eq "conciliation-db-9f8e7d6c" "$(get "$PARAM_INST2" INSTANCE_NAME)" "a create derives the name, ignoring parameters"
+assert_eq "orders-db-9f8e7d6c" "$(get "$PARAM_INST2" INSTANCE_NAME)" "a create derives the name, ignoring parameters"
 
 echo "== service and link ids must be identifiers =="
 expect_reject "service id with a path rejected" "$TMP/values.yaml" "$(ctx create.json '.service.id = "../../tmp/x"')"
@@ -438,7 +438,7 @@ else
 fi
 
 echo "== project and region are pinned to the stored instance =="
-PINNED=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"conciliation","instance_name":"conciliation-db-9f8e7d6c","project_id":"np-services-old","connection_name":"np-services-old:us-central1:conciliation-db-9f8e7d6c"}')")
+PINNED=$(run_bc "$TMP/values.yaml" "$(ctx create.json '.type = "update" | .service.attributes = {"database_name":"orders","instance_name":"orders-db-9f8e7d6c","project_id":"np-services-old","connection_name":"np-services-old:us-central1:orders-db-9f8e7d6c"}')")
 assert_eq "np-services-old" "$(get "$PINNED" PROJECT_ID)" "stored project_id wins over values.yaml"
 assert_eq "us-central1" "$(get "$PINNED" REGION)" "region from the stored connection_name wins"
 assert_contains "$(cat "$TMP/bc.out")" "WARNING: the configuration now resolves region 'us-east1'" "the drift is reported"

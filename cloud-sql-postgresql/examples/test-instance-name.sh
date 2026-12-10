@@ -8,7 +8,7 @@ IN="$SERVICE_PATH/scripts/instance_name"
 SID="9f8e7d6c-1234-4321-abcd-000000000000"
 
 echo "== happy path =="
-assert_eq "conciliation-db-9f8e7d6c" "$("$IN" "Conciliation DB" "$SID")" "spaces become hyphens, case stripped, id suffix appended"
+assert_eq "orders-db-9f8e7d6c" "$("$IN" "Orders DB" "$SID")" "spaces become hyphens, case stripped, id suffix appended"
 
 echo "== hyphens survive, runs collapse, edges are trimmed =="
 assert_eq "orders-payments-9f8e7d6c" "$("$IN" "orders-payments" "$SID")" "hyphens kept"
@@ -37,7 +37,7 @@ assert_eq "nppg-9f8e7d6c" "$("$IN" "" "$SID")" "empty name falls back to nppg"
 assert_eq "nppg-9f8e7d6c" "$("$IN" "!!!___###" "$SID")" "name that sanitizes to nothing falls back"
 
 echo "== output always satisfies the Cloud SQL pattern =="
-for name in "" "a" "ab" "Conciliation DB" "!!!" "averyveryverylongservicenamethatoverflowsthesixtythreecharacterlimitbyfar" \
+for name in "" "a" "ab" "Orders DB" "!!!" "averyveryverylongservicenamethatoverflowsthesixtythreecharacterlimitbyfar" \
             "UPPER-CASE-99" "trailing-" "2024" "-1-" "ünïcödé name" "a.b.c"; do
   out=$("$IN" "$name" "$SID")
   if [[ "$out" =~ ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "${#out}" -le 63 ]; then
@@ -49,7 +49,7 @@ for name in "" "a" "ab" "Conciliation DB" "!!!" "averyveryverylongservicenametha
 done
 
 echo "== the same input always yields the same name =="
-assert_eq "$("$IN" "Conciliation DB" "$SID")" "$("$IN" "Conciliation DB" "$SID")" "deterministic"
+assert_eq "$("$IN" "Orders DB" "$SID")" "$("$IN" "Orders DB" "$SID")" "deterministic"
 
 echo "== bad arguments are errors =="
 assert_fails "no service_id exits non-zero" "$IN" "some-name"
