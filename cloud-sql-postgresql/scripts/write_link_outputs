@@ -48,6 +48,7 @@ fi
 USERNAME_OUT=$(printf '%s' "$TOFU_OUTPUT_JSON" | jq -r '.username.value // ""')
 PASSWORD_OUT=$(printf '%s' "$TOFU_OUTPUT_JSON" | jq -r '.password.value // ""')
 JDBC_URL_OUT=$(printf '%s' "$TOFU_OUTPUT_JSON" | jq -r '.jdbc_url.value // ""')
+POSTGRES_URL_OUT=$(printf '%s' "$TOFU_OUTPUT_JSON" | jq -r '.postgres_url.value // ""')
 
 if [ -z "$USERNAME_OUT" ]; then
   echo "WARNING: no username output found. Skipping link attribute update."
@@ -57,6 +58,7 @@ fi
 EMPTY_OUTPUTS=""
 [ -z "$PASSWORD_OUT" ] && EMPTY_OUTPUTS="$EMPTY_OUTPUTS password"
 [ -z "$JDBC_URL_OUT" ] && EMPTY_OUTPUTS="$EMPTY_OUTPUTS jdbc_url"
+[ -z "$POSTGRES_URL_OUT" ] && EMPTY_OUTPUTS="$EMPTY_OUTPUTS postgres_url"
 if [ -n "$EMPTY_OUTPUTS" ]; then
   echo "WARNING: the following outputs were empty and will not be patched:${EMPTY_OUTPUTS}"
 fi
@@ -65,14 +67,17 @@ ATTRS=$(jq -nc \
   --arg username "$USERNAME_OUT" \
   --arg password "$PASSWORD_OUT" \
   --arg jdbc_url "$JDBC_URL_OUT" \
+  --arg postgres_url "$POSTGRES_URL_OUT" \
   '{username: $username}
    + (if $password != "" then {password: $password} else {} end)
-   + (if $jdbc_url != "" then {jdbc_url: $jdbc_url} else {} end)')
+   + (if $jdbc_url != "" then {jdbc_url: $jdbc_url} else {} end)
+   + (if $postgres_url != "" then {postgres_url: $postgres_url} else {} end)')
 
 echo "Updating link ${LINK_ID_VAL} attributes:"
 echo "  username: ${USERNAME_OUT}"
 echo "  password: ****"
 echo "  jdbc_url: ${JDBC_URL_OUT:-<empty>}"
+echo "  postgres_url: $([ -n "$POSTGRES_URL_OUT" ] && echo '****' || echo '<empty>')"
 
 np link patch --id "$LINK_ID_VAL" --body "{\"attributes\": $ATTRS}"
 echo "Link attributes updated successfully."

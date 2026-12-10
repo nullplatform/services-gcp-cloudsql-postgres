@@ -33,4 +33,10 @@ locals {
   grants = local.access_matrix[var.access_level]
 
   jdbc_url = "jdbc:postgresql://${local.server.hostname}:${local.server.port}/${local.server.database_name}?sslmode=require"
+
+  # The same database as a libpq URI, credentials included, for drivers that
+  # take one string and do not speak JDBC (Node's pg, Prisma, psql, Python).
+  # The password is alphanumeric (random_password.link), so it needs no
+  # escaping; urlencode keeps that true if the generator ever changes.
+  postgres_url = "postgresql://${urlencode(postgresql_role.link.name)}:${urlencode(random_password.link.result)}@${local.server.hostname}:${local.server.port}/${local.server.database_name}?sslmode=require"
 }

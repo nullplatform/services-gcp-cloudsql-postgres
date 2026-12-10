@@ -119,6 +119,9 @@ connectors take, for applications that prefer them.
 | `username` | `DATABASE_USER` | plain | The link's role, `u_<app>_<link id prefix>` |
 | `password` | `DATABASE_PASSWORD` | secret | Its password, 32 alphanumerics |
 | `jdbc_url` | `DATABASE_URL` | plain | `jdbc:postgresql://<private ip>:5432/<db>?sslmode=require`, no credentials |
+| `postgres_url` | `DATABASE_POSTGRES_URL` | secret | `postgresql://<user>:<password>@<private ip>:5432/<db>?sslmode=require`, for drivers that take one URL and no JDBC (Node `pg`, Prisma, psql) |
+
+Existing links get `postgres_url` on their next `link-update`, which re-runs the outputs step; the password does not change.
 
 The link uses `export.target` to fix these names instead of the
 `{LINK}_...` convention, so an application reads them with no mapping. The
