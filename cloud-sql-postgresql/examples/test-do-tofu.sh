@@ -191,4 +191,23 @@ assert_eq "0" "$RC" "destroy still runs"
 assert_eq "0" "$(grep -c "^tofu plan" "$TMP/tofu.log" || true)" "no plan on destroy"
 unset TOFU_STUB_PLAN_JSON TOFU_PROTECTED_TYPES
 
+echo "== sourced like a workflow step, do_tofu lets the next step run =="
+# The workflow runs `KEY=value source "step" && ...` in one shell: an exit on
+# success would skip every later step (write link outputs) and still succeed.
+# sourced_then_next <protected types json or empty> — prints what ran after it.
+sourced_then_next() {
+  (
+    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu-src.log"
+    export OUTPUT_DIR="$TMP/out-src" TOFU_MODULE_DIR="$TMP/module" TOFU_ACTION=apply
+    mkdir -p "$OUTPUT_DIR"
+    printf 'bucket = "b"\nprefix = "p"\n' > "$OUTPUT_DIR/backend.hcl"
+    export TOFU_VARIABLES='{"service_id":"svc-1"}'
+    [ -n "$1" ] && export TOFU_PROTECTED_TYPES="$1"
+    bash -c 'source "$1" >/dev/null 2>&1 && echo next-step-ran' _ "$SERVICE_PATH/scripts/do_tofu"
+  )
+}
+assert_eq "next-step-ran" "$(sourced_then_next '')" "a plain apply (link actions) does not end the workflow"
+assert_eq "next-step-ran" "$(sourced_then_next '["google_sql_database_instance"]')" "a checked apply (service actions) does not end the workflow"
+assert_eq "absent" "$([ -e "$TMP/out-src/tfplan" ] && echo present || echo absent)" "the saved plan is removed right after the apply"
+
 finish_tests
