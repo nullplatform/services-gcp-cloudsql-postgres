@@ -43,6 +43,13 @@ steps:
       - name: TFSTATE_PREFIX
         type: environment
 
+  # Deletion protection is on for the whole life of the instance; this is the
+  # only place it is turned off, right before the destroy, which reads it from
+  # the state. The step refuses any plan that changes more than the guards.
+  - name: unlock deletion protection
+    type: script
+    file: $SERVICE_PATH/scripts/unlock_deletion_protection
+
   - name: tofu
     type: script
     file: $SERVICE_PATH/scripts/do_tofu

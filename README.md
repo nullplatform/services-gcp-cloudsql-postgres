@@ -134,7 +134,7 @@ links to two instances would both try to export `DATABASE_URL`.
 |---|---|---|
 | `create` | Service created | Creates the instance, the database and the administrator user |
 | `update` | Service updated | Raises the PostgreSQL major version (in place, in its own update, never down), or re-applies tier, disk size, backup retention and HA. Applies a checked plan: refuses any plan that destroys the instance or its database |
-| `delete` | Service deleted | **Destroys the instance**, its database, its backups and all data |
+| `delete` | Service deleted | Turns the deletion guards off (checked plan), then **destroys the instance**, its database, its backups and all data |
 | `link` | Application linked | Creates the role with its grants |
 | `link-update` | Link updated | Reapplies the grants after an `access_level` change; password unchanged |
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
@@ -327,6 +327,20 @@ instance. Unlink, by contrast, keeps the data: the role's objects are
 reassigned to the administrator before the role is dropped. A deleted
 instance's name stays reserved for up to a week; the service-id suffix keeps
 that from mattering.
+
+### Deletion protection is always on
+
+Every instance is created with both deletion guards on: Terraform's
+`deletion_protection` and Cloud SQL's own `settings.deletion_protection_enabled`,
+which refuses a delete from the console, `gcloud`, the API or any other IaC.
+Create and update keep them on. Only the `delete` action turns them off, in an
+unlock step right before the destroy; that step applies a checked plan and
+refuses it if anything other than the two guards would change.
+
+Instances created by an earlier version get the guards on their next update.
+A delete that finds an instance whose stored attributes do not match the
+state (a create that failed halfway) is refused by the unlock step: fix the
+attributes first, or remove the instance out of band.
 
 ### Private IP only
 
