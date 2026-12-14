@@ -83,10 +83,9 @@ done
 echo "== link-update and unlink reuse link.yaml through include =="
 for w in link-update unlink; do
   assert_contains "$(wf "$w" '.include // [] | join(",")')" "workflows/link.yaml" "$w includes link.yaml"
-  assert_eq "replace" "$(wf "$w" '[.steps[0].action] | join(",")')" "$w replaces the tofu step rather than redefining the workflow"
+  assert_eq "replace" "$(wf "$w" '[.steps[]?.action] | unique | join(",")')" "$w replaces a step rather than redefining the workflow"
+  assert_eq "tofu" "$(wf "$w" '[.steps[]?.name] | join(",")')" "$w only replaces the tofu step"
 done
-assert_eq "tofu" "$(wf unlink '[.steps[]?.name] | join(",")')" "unlink only replaces the tofu step"
-assert_eq "tofu,write link outputs" "$(wf link-update '[.steps[]?.name] | join(",")')" "link-update replaces tofu and names write link outputs"
 assert_eq "destroy" "$(tofu_action_of unlink)" "unlink destroys the link's module"
 assert_eq "apply" "$(tofu_action_of link-update)" "link-update applies"
 
