@@ -60,4 +60,40 @@ assert_eq "0" "$(grep -c '^tofu plan' "$TMP/tofu.log" || true)" "no plan, no app
 echo "== it never runs outside the delete action =="
 assert_eq "1" "$(run_unlock 'TOFU_VARIABLES={"deletion_protection":true}')" "refuses with deletion_protection on"
 
+echo "== sourced like a workflow step (bash 4+: no set -e), the destroy still runs =="
+# The engine sources each step in an && chain, where bash 4+ ignores set -e in
+# the sourced file; a copy without -e behaves that way on any bash.
+sed 's/^set -euo pipefail$/set -uo pipefail/' "$SERVICE_PATH/scripts/unlock_deletion_protection" > "$TMP/unlock-no-e"
+# sourced_unlock [VAR=value...] — prints what ran after the step and its exit code.
+sourced_unlock() {
+  rm -rf "$TMP/out"; mkdir -p "$TMP/out"; : > "$TMP/tofu.log"
+  printf 'bucket = "b"\nprefix = "p"\n' > "$TMP/out/backend.hcl"
+  (
+    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu.log"
+    export OUTPUT_DIR="$TMP/out" TOFU_MODULE_DIR="$TMP/module"
+    export TOFU_VARIABLES='{"service_id":"svc-1","deletion_protection":false}'
+    export TOFU_STUB_STATE_LIST="$INSTANCE"
+    local kv
+    for kv in "$@"; do export "${kv?}"; done
+    bash -c 'source "$1" >/dev/null 2>&1 && { [ -e "$OUTPUT_DIR/unlock.tfplan" ] && echo plan-left; echo destroy-ran; }' _ "$TMP/unlock-no-e"
+    echo "rc=$?"
+  )
+}
+# went_on <output> — yes when the destroy ran or the step exited with 0.
+went_on() {
+  case "$1" in
+    *destroy-ran*|*rc=0*) echo yes ;;
+    *) echo no ;;
+  esac
+}
+UNLOCK_PLAN_JSON="TOFU_STUB_PLAN_JSON=$(change '["update"]' "$LOCKED" "$UNLOCKED")"
+assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock "$UNLOCK_PLAN_JSON")" "after an unlock the destroy runs, with the saved plan already removed"
+assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock TOFU_STUB_STATE_LIST=)" "with no instance in the state the destroy still runs"
+for failing in init plan show show-empty apply; do
+  out=$(sourced_unlock "$UNLOCK_PLAN_JSON" "TOFU_STUB_FAIL=$failing")
+  assert_eq "no" "$(went_on "$out")" "a failed tofu $failing stops the delete with an error"
+  assert_eq "absent" "$([ -e "$TMP/out/unlock.tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
+done
+assert_eq "no" "$(went_on "$(sourced_unlock "TOFU_STUB_PLAN_JSON=$(change '["delete","create"]' "$LOCKED" "$UNLOCKED")")")" "a refused plan stops the delete with an error"
+
 finish_tests
