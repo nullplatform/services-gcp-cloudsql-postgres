@@ -12,3 +12,10 @@ steps:
     action: replace
     configuration:
       TOFU_ACTION: apply
+
+  # Named here too: on a worker the included step did not run after the
+  # replace above, and link-update is what gives an existing link a new
+  # attribute (postgres_url). A step with the same name merges, never repeats.
+  - name: write link outputs
+    type: script
+    file: $SERVICE_PATH/scripts/write_link_outputs
