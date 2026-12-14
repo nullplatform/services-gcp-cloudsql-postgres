@@ -72,6 +72,15 @@ fi
 
 SERVICE_ATTRS=$(echo "$CONTEXT" | jq -c '(.service.attributes // {}) * (.parameters // {})')
 
+# A service delete carries no user input: the platform fills its parameters
+# with the specification's defaults (postgres_version 16, tier db-g1-small,
+# disk 10 GB). Merged over the stored attributes, they would plan a change on
+# an instance that left the defaults, and the unlock step refuses any change
+# but the deletion guards. The delete reads the stored attributes alone.
+if [ "${ACTION_SOURCE:-service}" = "service" ] && [ "$(echo "$CONTEXT" | jq -r '.type // ""')" = "delete" ]; then
+  SERVICE_ATTRS=$(echo "$CONTEXT" | jq -c '.service.attributes // {}')
+fi
+
 # --- Instance name must be STABLE once created ------------------------------
 # instance_name is editableOn: [] in the spec, so it never legitimately
 # arrives via .parameters. A previously stored instance_name always wins:
