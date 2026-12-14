@@ -195,9 +195,12 @@ echo "== sourced like a workflow step, do_tofu lets the next step run =="
 # The workflow runs `KEY=value source "step" && ...` in one shell: an exit on
 # success would skip every later step (write link outputs) and still succeed.
 # sourced_then_next <protected types json or empty> [TOFU_STUB_FAIL value]
-#   — prints what ran after the step. In the middle of an && chain set -e does
-#   not apply inside a sourced file (bash 4+, the CI runner): a failed tofu
-#   command has to stop the step on its own.
+#   — prints what ran after the step and the exit code. The engine sources each
+#   step in the middle of an && chain, where bash 4+ ignores set -e inside the
+#   sourced file; a copy without -e behaves that way on any bash, so a failed
+#   tofu command has to stop the step on its own. "plan-left" means the saved
+#   plan was still on disk when the next step started.
+sed 's/^set -euo pipefail$/set -uo pipefail/' "$SERVICE_PATH/scripts/do_tofu" > "$TMP/do_tofu-no-e"
 sourced_then_next() {
   rm -rf "$TMP/out-src"
   (
@@ -208,17 +211,28 @@ sourced_then_next() {
     export TOFU_VARIABLES='{"service_id":"svc-1"}'
     if [ -n "$1" ]; then export TOFU_PROTECTED_TYPES="$1"; fi
     export TOFU_STUB_FAIL="${2:-}"
-    bash -c 'source "$1" >/dev/null 2>&1 && echo next-step-ran' _ "$SERVICE_PATH/scripts/do_tofu"
-  ) || true
+    bash -c 'source "$1" >/dev/null 2>&1 && { [ -e "$OUTPUT_DIR/tfplan" ] && echo plan-left; echo next-step-ran; }' _ "$TMP/do_tofu-no-e"
+    echo "rc=$?"
+  )
+}
+# went_on <output> — yes when the next step ran or the step exited with 0.
+went_on() {
+  case "$1" in
+    *next-step-ran*|*rc=0*) echo yes ;;
+    *) echo no ;;
+  esac
 }
 PROTECTED='["google_sql_database_instance"]'
-assert_eq "next-step-ran" "$(sourced_then_next '')" "a plain apply (link actions) does not end the workflow"
-assert_eq "next-step-ran" "$(sourced_then_next "$PROTECTED")" "a checked apply (service actions) does not end the workflow"
-assert_eq "absent" "$([ -e "$TMP/out-src/tfplan" ] && echo present || echo absent)" "the saved plan is removed right after the apply"
-for failing in plan show apply; do
-  assert_eq "" "$(sourced_then_next "$PROTECTED" "$failing")" "a failed tofu $failing stops the workflow"
+assert_eq "$(printf 'next-step-ran\nrc=0')" "$(sourced_then_next '')" "a plain apply (link actions) lets the next step run"
+assert_eq "$(printf 'next-step-ran\nrc=0')" "$(sourced_then_next "$PROTECTED")" "a checked apply lets the next step run, with the saved plan already removed"
+for failing in plan show show-empty apply; do
+  out=$(sourced_then_next "$PROTECTED" "$failing")
+  assert_eq "no" "$(went_on "$out")" "a failed tofu $failing stops the workflow with an error"
   assert_eq "absent" "$([ -e "$TMP/out-src/tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
 done
-assert_eq "" "$(sourced_then_next '' apply)" "a failed plain apply stops the workflow"
+for failing in init apply; do
+  out=$(sourced_then_next '' "$failing")
+  assert_eq "no" "$(went_on "$out")" "a failed tofu $failing on a plain apply stops the workflow with an error"
+done
 
 finish_tests

@@ -25,6 +25,8 @@ if [ "${1:-}" = "state" ]; then
 fi
 
 if [ "${1:-}" = "show" ]; then
+  # TOFU_STUB_FAIL=show-empty: succeeds and prints nothing.
+  [ "${TOFU_STUB_FAIL:-}" = "show-empty" ] && exit 0
   empty_plan='{"resource_changes":[]}'
   printf '%s' "${TOFU_STUB_PLAN_JSON:-$empty_plan}"
   exit 0

@@ -113,12 +113,14 @@ fi
 echo "Action: ${TOFU_ACTION}"
 echo "Module: ${TOFU_MODULE_DIR}"
 
-cd "$OUTPUT_DIR"
+# Sourced in the middle of an && chain, set -e does not apply here: every
+# command that can fail stops the step on its own.
+cd "$OUTPUT_DIR" || exit 1
 
 # Copy the module in rather than running "tofu -chdir" against the shared
 # module directory: two concurrent actions would otherwise race on .terraform/
 # and on each other's generated files.
-cp -r "$TOFU_MODULE_DIR"/* .
+cp -r "$TOFU_MODULE_DIR"/* . || exit 1
 
 # Values arrive as a JSON object, never as -var= flags: nothing is word-split
 # as argv, so no user-supplied value can smuggle an extra flag into tofu.
@@ -130,7 +132,7 @@ TFVARS_JSON="${TOFU_VARIABLES:-}"
 if [ -z "$TFVARS_JSON" ]; then
   TFVARS_JSON='{}'
 fi
-printf '%s' "$TFVARS_JSON" > terraform.tfvars.json
+printf '%s' "$TFVARS_JSON" > terraform.tfvars.json || exit 1
 
 # backend.hcl is written into OUTPUT_DIR by build_context /
 # build_permissions_context, and the flag is built HERE rather than carried in
@@ -139,7 +141,7 @@ printf '%s' "$TFVARS_JSON" > terraform.tfvars.json
 # positional argument.
 echo "Running: tofu init"
 if [ -f backend.hcl ]; then
-  tofu init -input=false -backend-config=backend.hcl
+  tofu init -input=false -backend-config=backend.hcl || exit 1
 else
   echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}." >&2
   echo "       The build-context step must write it before this step runs." >&2
@@ -166,12 +168,12 @@ else
   PLAN_FILE="$PWD/tfplan"
   trap 'rm -f "$PLAN_FILE"' EXIT
 
-  # Sourced in the middle of an && chain, set -e does not apply here: every
-  # command that can fail stops the step on its own.
+  # jq -e fails on an empty plan as well, so a show that prints nothing never
+  # passes the check.
   echo "Running: tofu plan"
   tofu plan -input=false -out=tfplan -var-file=terraform.tfvars.json || { rm -f "$PLAN_FILE"; exit 1; }
 
-  DESTROYED=$(tofu show -json tfplan | jq -r --argjson types "$TOFU_PROTECTED_TYPES" '
+  DESTROYED=$(tofu show -json tfplan | jq -er --argjson types "$TOFU_PROTECTED_TYPES" '
     [.resource_changes[]?
       | select(.type as $t | $types | index($t))
       | select(.change.actions | index("delete"))
