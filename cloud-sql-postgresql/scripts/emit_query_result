@@ -16,7 +16,7 @@ trap 'rm -f "$QUERY_OUTPUT_FILE"' EXIT
 
 if [ ! -f "$QUERY_OUTPUT_FILE" ]; then
   echo "WARNING: $QUERY_OUTPUT_FILE is missing. Emitting empty result."
-  np service action update --results '{"results": ""}'
+  np service action update --results '{}'
   exit 0
 fi
 
@@ -26,7 +26,7 @@ if [ "${IS_SELECT_QUERY:-false}" = "true" ]; then
   if ! JSON=$(jq -r . "$QUERY_OUTPUT_FILE" 2>/dev/null) || [ -z "$JSON" ]; then
     # Only psql's own error lines: the output may hold table data.
     echo "ERROR: the SELECT produced no JSON result; psql said: $(grep -E '^(psql:|ERROR:|FATAL:)' "$QUERY_OUTPUT_FILE" | tail -n 5)" >&2
-    np service action update --results '{"error": "query returned no result; check the statement syntax", "results": ""}'
+    np service action update --results '{"error": "query returned no result; check the statement syntax"}'
     exit 1
   fi
   np service action update --results "{\"results\": $JSON}"

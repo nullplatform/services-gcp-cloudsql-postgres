@@ -35,7 +35,7 @@ fi
 HOSTNAME_ATTR=$(echo "$CONTEXT" | jq -r '.service.attributes.hostname // ""')
 if [ -z "$HOSTNAME_ATTR" ]; then
   echo "ERROR: the service has no hostname yet; its create action has not completed." >&2
-  np service action update --results '{"error": "the service has no instance to run the query against", "results": ""}'
+  np service action update --results '{"error": "the service has no instance to run the query against"}'
   exit 1
 fi
 

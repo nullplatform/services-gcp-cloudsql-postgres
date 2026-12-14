@@ -43,7 +43,7 @@ QUERY=$(echo "${CONTEXT:-}" | jq -r '.parameters.query // ""')
 refuse() {
   local msg="$1"
   echo "ERROR: $msg" >&2
-  np service action update --results "$(jq -nc --arg e "$msg" '{error: $e, results: ""}')"
+  np service action update --results "$(jq -nc --arg e "$msg" '{error: $e}')"
   exit 1
 }
 
