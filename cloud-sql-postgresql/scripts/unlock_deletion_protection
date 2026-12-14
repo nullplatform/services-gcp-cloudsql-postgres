@@ -42,9 +42,10 @@ if [ ! -f backend.hcl ]; then
 fi
 tofu init -input=false -backend-config=backend.hcl || exit 1
 
-# A state list that fails reads as "no instance": the guards stay on and the
-# destroy that follows fails on them, so nothing is lost.
-if ! tofu state list 2>/dev/null | grep -qx 'google_sql_database_instance.instance'; then
+# The state is read into a variable first: a failed read stops the step, and
+# grep -q never closes a pipe that tofu is still writing to.
+STATE_ADDRESSES=$(tofu state list) || { echo "ERROR: could not read the state; nothing was unlocked." >&2; exit 1; }
+if ! printf '%s\n' "$STATE_ADDRESSES" | grep -qx 'google_sql_database_instance.instance'; then
   echo "No instance in the state: nothing to unlock."
 else
   # The saved plan holds every value in clear text: it is removed by its
@@ -53,17 +54,19 @@ else
   trap 'rm -f "$UNLOCK_PLAN"' EXIT
   tofu plan -input=false -out=unlock.tfplan -var-file=terraform.tfvars.json || { rm -f "$UNLOCK_PLAN"; exit 1; }
 
-  # Allowed: no-op/read anywhere, and an in-place update of the instance whose
-  # only known differences are the two guards. Values the plan does not know
-  # yet (after_unknown) are not compared. jq -e fails on an empty plan too.
+  # Allowed: no-op/read anywhere, and an in-place update of the instance that
+  # is the same before and after once the two guards are left out. Values the
+  # plan does not know yet (after_unknown) are left out of both sides; a field
+  # that disappears or a list that gets shorter is a difference. jq -e fails
+  # on an empty plan too.
   OFFENDING=$(tofu show -json unlock.tfplan | jq -er '
     def strip: del(.deletion_protection) | (.settings[0]?.deletion_protection_enabled) |= null;
     [.resource_changes[]?
       | select((.change.actions | sort) as $a | ($a != ["no-op"] and $a != ["read"]))
       | select(
           (.address == "google_sql_database_instance.instance" and .change.actions == ["update"]
-            and ((.change.after | strip) as $after | (.change.before | strip) as $before
-                 | all([$after | paths(scalars)][]; . as $p | ($after | getpath($p)) == ($before | getpath($p)))))
+            and ([(.change.after_unknown // {}) | paths(. == true)] as $unknown
+                 | ((.change.before | strip | delpaths($unknown)) == (.change.after | strip | delpaths($unknown)))))
           | not)
       | .address + " " + (.change.actions | join("/"))]
     | join(", ")') || { echo "ERROR: could not check the unlock plan; nothing was applied." >&2; rm -f "$UNLOCK_PLAN"; exit 1; }

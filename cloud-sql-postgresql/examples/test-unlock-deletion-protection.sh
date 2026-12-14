@@ -53,6 +53,16 @@ assert_eq "1" "$(run_unlock "TOFU_STUB_PLAN_JSON=$(change '["delete","create"]' 
 OTHER=$(jq -nc '{resource_changes: [{address: "google_sql_user.admin", type: "google_sql_user", change: {actions: ["update"], before: {}, after: {}}}]}')
 assert_eq "1" "$(run_unlock "TOFU_STUB_PLAN_JSON=$OTHER")" "a change on another resource is refused"
 
+echo "== a field removed or a list shortened with the unlock is refused =="
+WITH_FLAGS=$(echo "$LOCKED" | jq -c '.settings[0].database_flags = [{"name":"a","value":"1"}] | .settings[0].user_labels = {"team":"x"}')
+NO_FLAGS=$(echo "$UNLOCKED" | jq -c '.settings[0].database_flags = [] | .settings[0].user_labels = {"team":"x"}')
+NO_LABEL=$(echo "$UNLOCKED" | jq -c '.settings[0].database_flags = [{"name":"a","value":"1"}] | .settings[0].user_labels = {}')
+assert_eq "1" "$(run_unlock "TOFU_STUB_PLAN_JSON=$(change '["update"]' "$WITH_FLAGS" "$NO_FLAGS")")" "an emptied list is refused"
+assert_eq "1" "$(run_unlock "TOFU_STUB_PLAN_JSON=$(change '["update"]' "$WITH_FLAGS" "$NO_LABEL")")" "a removed label is refused"
+UNKNOWN=$(jq -nc --argjson b "$LOCKED" --argjson a "$(echo "$UNLOCKED" | jq -c 'del(.name)')" \
+  '{resource_changes: [{address: "google_sql_database_instance.instance", type: "google_sql_database_instance", change: {actions: ["update"], before: $b, after: $a, after_unknown: {name: true}}}]}')
+assert_eq "0" "$(run_unlock "TOFU_STUB_PLAN_JSON=$UNKNOWN")" "a value the plan does not know yet is not a difference"
+
 echo "== no instance in the state: nothing to unlock =="
 assert_eq "0" "$(run_unlock TOFU_STUB_STATE_LIST=)" "exits 0"
 assert_eq "0" "$(grep -c '^tofu plan' "$TMP/tofu.log" || true)" "no plan, no apply"
@@ -89,7 +99,7 @@ went_on() {
 UNLOCK_PLAN_JSON="TOFU_STUB_PLAN_JSON=$(change '["update"]' "$LOCKED" "$UNLOCKED")"
 assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock "$UNLOCK_PLAN_JSON")" "after an unlock the destroy runs, with the saved plan already removed"
 assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock TOFU_STUB_STATE_LIST=)" "with no instance in the state the destroy still runs"
-for failing in init plan show show-empty apply; do
+for failing in init state plan show show-empty apply; do
   out=$(sourced_unlock "$UNLOCK_PLAN_JSON" "TOFU_STUB_FAIL=$failing")
   assert_eq "no" "$(went_on "$out")" "a failed tofu $failing stops the delete with an error"
   assert_eq "absent" "$([ -e "$TMP/out/unlock.tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
