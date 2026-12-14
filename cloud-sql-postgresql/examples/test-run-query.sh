@@ -34,6 +34,8 @@ run_query() {
       export TOFU_STUB_OUTPUT_username="u_query_dml" TOFU_STUB_OUTPUT_password="$ROLE_SECRET"
     fi
     for kv in "$@"; do export "${kv?}"; done
+    # "-" stands for a type that was never set.
+    if [ "$qtype" = "-" ]; then unset QUERY_TYPE; fi
     bash "$SERVICE_PATH/scripts/run_query" > "$TMP/stdout.log" 2>&1
   ) && echo 0 || echo 1
 }
@@ -65,8 +67,9 @@ assert_eq "1" "$(run_query dml 'SELECT 1' TOFU_STUB_OUTPUT_username= TOFU_STUB_O
 assert_eq "absent" "$([ -s "$TMP/psql.log" ] && echo present || echo absent)" "and does not fall back to the administrator"
 
 echo "== a missing or unknown query type stops before connecting =="
-for qt in "" "admin" "DDL"; do
+for qt in - "" "admin" "DDL"; do
   assert_eq "1" "$(run_query "$qt" 'CREATE TABLE t (id int);')" "QUERY_TYPE='$qt' fails"
+  assert_eq "absent" "$([ -s "$TMP/tofu.log" ] && echo present || echo absent)" "QUERY_TYPE='$qt' reads no state"
   assert_eq "absent" "$([ -s "$TMP/psql.log" ] && echo present || echo absent)" "QUERY_TYPE='$qt' runs no psql"
 done
 
