@@ -3,6 +3,19 @@
 set -euo pipefail
 printf '%s\n' "tofu $*" >> "${TOFU_STUB_LOG:?TOFU_STUB_LOG must be set}"
 
+# plan -out=<file>: writes the plan file, as tofu does, so a test can check it
+# is removed. TOFU_STUB_FAIL=<subcommand> makes that subcommand fail.
+if [ -n "${TOFU_STUB_FAIL:-}" ] && [ "${1:-}" = "$TOFU_STUB_FAIL" ]; then
+  echo "stub tofu: simulated '$1' failure" >&2
+  exit 3
+fi
+if [ "${1:-}" = "plan" ]; then
+  for arg in "$@"; do
+    case "$arg" in -out=*) printf 'plan with secrets\n' > "${arg#-out=}" ;; esac
+  done
+  exit 0
+fi
+
 # show -json <planfile>: the plan do_tofu checks before applying. Defaults to
 # a plan with no changes; TOFU_STUB_PLAN_JSON overrides it.
 if [ "${1:-}" = "show" ]; then

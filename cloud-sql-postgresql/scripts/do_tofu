@@ -151,7 +151,7 @@ fi
 # (write link outputs, write service outputs) while the action still succeeds.
 if [ "$TOFU_ACTION" != "apply" ] || [ -z "${TOFU_PROTECTED_TYPES:-}" ]; then
   echo "Running: tofu ${TOFU_ACTION}"
-  tofu "$TOFU_ACTION" -auto-approve -var-file=terraform.tfvars.json
+  tofu "$TOFU_ACTION" -auto-approve -var-file=terraform.tfvars.json || exit $?
 else
 
   # An apply never destroys the instance or its database. A change that cannot
@@ -166,15 +166,17 @@ else
   PLAN_FILE="$PWD/tfplan"
   trap 'rm -f "$PLAN_FILE"' EXIT
 
+  # Sourced in the middle of an && chain, set -e does not apply here: every
+  # command that can fail stops the step on its own.
   echo "Running: tofu plan"
-  tofu plan -input=false -out=tfplan -var-file=terraform.tfvars.json
+  tofu plan -input=false -out=tfplan -var-file=terraform.tfvars.json || { rm -f "$PLAN_FILE"; exit 1; }
 
   DESTROYED=$(tofu show -json tfplan | jq -r --argjson types "$TOFU_PROTECTED_TYPES" '
     [.resource_changes[]?
       | select(.type as $t | $types | index($t))
       | select(.change.actions | index("delete"))
       | .address]
-    | join(", ")')
+    | join(", ")') || { echo "ERROR: could not check the plan; nothing was applied." >&2; rm -f "$PLAN_FILE"; exit 1; }
 
   if [ -n "$DESTROYED" ]; then
     echo "ERROR: refusing to apply: the plan destroys ${DESTROYED}." >&2
@@ -184,6 +186,6 @@ else
   fi
 
   echo "Running: tofu apply"
-  tofu apply -auto-approve -input=false tfplan
+  tofu apply -auto-approve -input=false tfplan || { rc=$?; rm -f "$PLAN_FILE"; exit "$rc"; }
   rm -f "$PLAN_FILE"
 fi

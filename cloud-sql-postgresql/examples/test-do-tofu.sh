@@ -194,20 +194,31 @@ unset TOFU_STUB_PLAN_JSON TOFU_PROTECTED_TYPES
 echo "== sourced like a workflow step, do_tofu lets the next step run =="
 # The workflow runs `KEY=value source "step" && ...` in one shell: an exit on
 # success would skip every later step (write link outputs) and still succeed.
-# sourced_then_next <protected types json or empty> — prints what ran after it.
+# sourced_then_next <protected types json or empty> [TOFU_STUB_FAIL value]
+#   — prints what ran after the step. In the middle of an && chain set -e does
+#   not apply inside a sourced file (bash 4+, the CI runner): a failed tofu
+#   command has to stop the step on its own.
 sourced_then_next() {
+  rm -rf "$TMP/out-src"
   (
     export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu-src.log"
     export OUTPUT_DIR="$TMP/out-src" TOFU_MODULE_DIR="$TMP/module" TOFU_ACTION=apply
     mkdir -p "$OUTPUT_DIR"
     printf 'bucket = "b"\nprefix = "p"\n' > "$OUTPUT_DIR/backend.hcl"
     export TOFU_VARIABLES='{"service_id":"svc-1"}'
-    [ -n "$1" ] && export TOFU_PROTECTED_TYPES="$1"
+    if [ -n "$1" ]; then export TOFU_PROTECTED_TYPES="$1"; fi
+    export TOFU_STUB_FAIL="${2:-}"
     bash -c 'source "$1" >/dev/null 2>&1 && echo next-step-ran' _ "$SERVICE_PATH/scripts/do_tofu"
-  )
+  ) || true
 }
+PROTECTED='["google_sql_database_instance"]'
 assert_eq "next-step-ran" "$(sourced_then_next '')" "a plain apply (link actions) does not end the workflow"
-assert_eq "next-step-ran" "$(sourced_then_next '["google_sql_database_instance"]')" "a checked apply (service actions) does not end the workflow"
+assert_eq "next-step-ran" "$(sourced_then_next "$PROTECTED")" "a checked apply (service actions) does not end the workflow"
 assert_eq "absent" "$([ -e "$TMP/out-src/tfplan" ] && echo present || echo absent)" "the saved plan is removed right after the apply"
+for failing in plan show apply; do
+  assert_eq "" "$(sourced_then_next "$PROTECTED" "$failing")" "a failed tofu $failing stops the workflow"
+  assert_eq "absent" "$([ -e "$TMP/out-src/tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
+done
+assert_eq "" "$(sourced_then_next '' apply)" "a failed plain apply stops the workflow"
 
 finish_tests
