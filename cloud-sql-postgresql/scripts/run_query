@@ -33,7 +33,12 @@ set -euo pipefail
 : "${OUTPUT_DIR:?OUTPUT_DIR is required}"
 : "${TOFU_MODULE_DIR:?TOFU_MODULE_DIR is required}"
 : "${QUERY:?QUERY is required}"
-QUERY_TYPE="${QUERY_TYPE:-dml}"
+# No default: the type decides which credentials connect, so a missing or
+# unknown type stops here instead of falling through to either branch.
+case "${QUERY_TYPE:-}" in
+  ddl|dml) ;;
+  *) echo "ERROR: QUERY_TYPE must be ddl or dml, got '${QUERY_TYPE:-}'" >&2; exit 1 ;;
+esac
 
 command -v psql >/dev/null || { echo "ERROR: psql is not installed in the worker image" >&2; exit 1; }
 
@@ -57,13 +62,16 @@ OUTPUTS=$(tofu output -json)
 DB_HOST=$(echo "$OUTPUTS" | jq -r '.hostname.value // ""')
 DB_PORT=$(echo "$OUTPUTS" | jq -r '.port.value // 5432')
 DB_NAME=$(echo "$OUTPUTS" | jq -r '.database_name.value // ""')
-if [ "$QUERY_TYPE" = "dml" ]; then
-  DB_USER=$(echo "$OUTPUTS" | jq -r '.username.value // ""')
-  DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.password.value // ""')
-else
-  DB_USER=$(echo "$OUTPUTS" | jq -r '.admin_login.value // ""')
-  DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.admin_password.value // ""')
-fi
+case "$QUERY_TYPE" in
+  dml)
+    DB_USER=$(echo "$OUTPUTS" | jq -r '.username.value // ""')
+    DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.password.value // ""')
+    ;;
+  ddl)
+    DB_USER=$(echo "$OUTPUTS" | jq -r '.admin_login.value // ""')
+    DB_PASSWORD=$(echo "$OUTPUTS" | jq -r '.admin_password.value // ""')
+    ;;
+esac
 unset OUTPUTS
 
 if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ] || [ -z "$DB_USER" ] || [ -z "$DB_PASSWORD" ]; then
@@ -81,11 +89,10 @@ printf '%s\n' "$QUERY" > "$SQL_FILE"
 # DML results are machine-read by emit_query_result: tuples only, unaligned.
 # Several DDL statements apply together or not at all.
 PSQL_FLAGS=()
-if [ "$QUERY_TYPE" = "dml" ]; then
-  PSQL_FLAGS=(-t -A -F ',')
-else
-  PSQL_FLAGS=(--single-transaction)
-fi
+case "$QUERY_TYPE" in
+  dml) PSQL_FLAGS=(-t -A -F ',') ;;
+  ddl) PSQL_FLAGS=(--single-transaction) ;;
+esac
 
 echo "Running the ${QUERY_TYPE} query on ${DB_HOST}/${DB_NAME} as ${DB_USER}"
 set +e
