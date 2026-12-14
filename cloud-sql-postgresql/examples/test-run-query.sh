@@ -177,12 +177,19 @@ echo "== every error payload fits both action result schemas =="
 # run-dml-query declares results as an array of objects and run-ddl-query as a
 # string: an error payload carries only "error", or the API rejects it and the
 # action fails with no message.
-# run_query clears $TMP/*.log, so it goes first.
+# run_query clears $TMP/*.log: collect every case's np calls in a .txt.
+: > "$TMP/payloads.txt"
 run_query dml 'SELECT 1' TOFU_STUB_OUTPUT_username= TOFU_STUB_OUTPUT_password= >/dev/null
-cp "$TMP/np.log" "$TMP/np-vq.log"
+cat "$TMP/np.log" >> "$TMP/payloads.txt"
+for qt in dml ddl; do
+  run_query "$qt" 'SELECT * FROM missing' PSQL_STUB_FAIL=true >/dev/null
+  cat "$TMP/np.log" >> "$TMP/payloads.txt"
+done
+rm -f "$TMP/np-vq.log"
 vq dml 'DROP TABLE t' >/dev/null; vq ddl 'CREATE ROLE x' >/dev/null
-PAYLOADS=$(sed -n 's/^np service action update --results //p' "$TMP/np-vq.log")
-assert_eq "3" "$(printf '%s\n' "$PAYLOADS" | grep -c .)" "three error payloads were sent"
+cat "$TMP/np-vq.log" >> "$TMP/payloads.txt"
+PAYLOADS=$(sed -n 's/^np service action update --results //p' "$TMP/payloads.txt")
+assert_eq "5" "$(printf '%s\n' "$PAYLOADS" | grep -c .)" "five error payloads were sent"
 assert_eq "0" "$(printf '%s\n' "$PAYLOADS" | jq -c 'select(has("results"))' | grep -c . || true)" "no error payload carries results"
 
 finish_tests
