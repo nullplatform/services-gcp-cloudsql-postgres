@@ -29,9 +29,13 @@ steps:
       - name: QUERY_TYPE
         type: environment
 
+  # A step's configuration does not reach the next steps, and run_query and
+  # emit_query_result default to dml: name the type on each step that reads it.
   - name: run query
     type: script
     file: $SERVICE_PATH/scripts/run_query
+    configuration:
+      QUERY_TYPE: ddl
     output:
       - name: QUERY_OUTPUT_FILE
         type: environment
@@ -39,3 +43,5 @@ steps:
   - name: emit result
     type: script
     file: $SERVICE_PATH/scripts/emit_query_result
+    configuration:
+      QUERY_TYPE: ddl
