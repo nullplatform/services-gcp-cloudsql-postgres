@@ -76,7 +76,7 @@ unset OUTPUTS
 
 if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ] || [ -z "$DB_USER" ] || [ -z "$DB_PASSWORD" ]; then
   echo "ERROR: the deployment state has no complete connection (hostname='$DB_HOST' database='$DB_NAME'); was the instance created?" >&2
-  np service action update --results '{"error": "the service has no instance to run the query against", "results": ""}'
+  np service action update --results '{"error": "the service has no instance to run the query against"}'
   exit 1
 fi
 

@@ -173,4 +173,16 @@ assert_eq "SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) FROM (select * 
 vq dml 'INSERT INTO t VALUES ($(touch '"$TMP"'/pwned))' >/dev/null
 assert_eq "absent" "$([ -e "$TMP/pwned" ] && echo present || echo absent)" "the query is never run by the shell"
 
+echo "== every error payload fits both action result schemas =="
+# run-dml-query declares results as an array of objects and run-ddl-query as a
+# string: an error payload carries only "error", or the API rejects it and the
+# action fails with no message.
+# run_query clears $TMP/*.log, so it goes first.
+run_query dml 'SELECT 1' TOFU_STUB_OUTPUT_username= TOFU_STUB_OUTPUT_password= >/dev/null
+cp "$TMP/np.log" "$TMP/np-vq.log"
+vq dml 'DROP TABLE t' >/dev/null; vq ddl 'CREATE ROLE x' >/dev/null
+PAYLOADS=$(sed -n 's/^np service action update --results //p' "$TMP/np-vq.log")
+assert_eq "3" "$(printf '%s\n' "$PAYLOADS" | grep -c .)" "three error payloads were sent"
+assert_eq "0" "$(printf '%s\n' "$PAYLOADS" | jq -c 'select(has("results"))' | grep -c . || true)" "no error payload carries results"
+
 finish_tests
