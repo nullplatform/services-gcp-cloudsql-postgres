@@ -28,45 +28,54 @@ if [ "$(printf '%s' "$TOFU_VARIABLES" | jq -r '.deletion_protection')" != "false
   exit 1
 fi
 
-cd "$OUTPUT_DIR"
-cp -r "$TOFU_MODULE_DIR"/* .
-printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json
+# The workflow sources each step into one shell, in the middle of an && chain:
+# set -e does not apply here, so every command that can fail stops the step on
+# its own, and the step never exits on success (an exit would end the
+# workflow before the destroy, while the action still succeeds).
+cd "$OUTPUT_DIR" || exit 1
+cp -r "$TOFU_MODULE_DIR"/* . || exit 1
+printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json || exit 1
 
 if [ ! -f backend.hcl ]; then
   echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}; build context must run first." >&2
   exit 1
 fi
-tofu init -input=false -backend-config=backend.hcl
+tofu init -input=false -backend-config=backend.hcl || exit 1
 
+# A state list that fails reads as "no instance": the guards stay on and the
+# destroy that follows fails on them, so nothing is lost.
 if ! tofu state list 2>/dev/null | grep -qx 'google_sql_database_instance.instance'; then
   echo "No instance in the state: nothing to unlock."
-  exit 0
+else
+  # The saved plan holds every value in clear text: it is removed by its
+  # absolute path right after it is used, and on every way out.
+  UNLOCK_PLAN="$PWD/unlock.tfplan"
+  trap 'rm -f "$UNLOCK_PLAN"' EXIT
+  tofu plan -input=false -out=unlock.tfplan -var-file=terraform.tfvars.json || { rm -f "$UNLOCK_PLAN"; exit 1; }
+
+  # Allowed: no-op/read anywhere, and an in-place update of the instance whose
+  # only known differences are the two guards. Values the plan does not know
+  # yet (after_unknown) are not compared. jq -e fails on an empty plan too.
+  OFFENDING=$(tofu show -json unlock.tfplan | jq -er '
+    def strip: del(.deletion_protection) | (.settings[0]?.deletion_protection_enabled) |= null;
+    [.resource_changes[]?
+      | select((.change.actions | sort) as $a | ($a != ["no-op"] and $a != ["read"]))
+      | select(
+          (.address == "google_sql_database_instance.instance" and .change.actions == ["update"]
+            and ((.change.after | strip) as $after | (.change.before | strip) as $before
+                 | all([$after | paths(scalars)][]; . as $p | ($after | getpath($p)) == ($before | getpath($p)))))
+          | not)
+      | .address + " " + (.change.actions | join("/"))]
+    | join(", ")') || { echo "ERROR: could not check the unlock plan; nothing was applied." >&2; rm -f "$UNLOCK_PLAN"; exit 1; }
+
+  if [ -n "$OFFENDING" ]; then
+    echo "ERROR: refusing to unlock: the plan would also change ${OFFENDING}." >&2
+    echo "       Only the deletion guards may change before a delete; fix the drift with an update first." >&2
+    rm -f "$UNLOCK_PLAN"
+    exit 1
+  fi
+
+  echo "Turning deletion protection off before the destroy"
+  tofu apply -auto-approve -input=false unlock.tfplan || { rc=$?; rm -f "$UNLOCK_PLAN"; exit "$rc"; }
+  rm -f "$UNLOCK_PLAN"
 fi
-
-# The saved plan holds every value in clear text: it never outlives this step.
-trap 'rm -f unlock.tfplan' EXIT
-tofu plan -input=false -out=unlock.tfplan -var-file=terraform.tfvars.json
-
-# Allowed: no-op/read anywhere, and an in-place update of the instance whose
-# only known differences are the two guards. Values the plan does not know
-# yet (after_unknown) are not compared.
-OFFENDING=$(tofu show -json unlock.tfplan | jq -r '
-  def strip: del(.deletion_protection) | (.settings[0]?.deletion_protection_enabled) |= null;
-  [.resource_changes[]?
-    | select((.change.actions | sort) as $a | ($a != ["no-op"] and $a != ["read"]))
-    | select(
-        (.address == "google_sql_database_instance.instance" and .change.actions == ["update"]
-          and ((.change.after | strip) as $after | (.change.before | strip) as $before
-               | all([$after | paths(scalars)][]; . as $p | ($after | getpath($p)) == ($before | getpath($p)))))
-        | not)
-    | .address + " " + (.change.actions | join("/"))]
-  | join(", ")')
-
-if [ -n "$OFFENDING" ]; then
-  echo "ERROR: refusing to unlock: the plan would also change ${OFFENDING}." >&2
-  echo "       Only the deletion guards may change before a delete; fix the drift with an update first." >&2
-  exit 1
-fi
-
-echo "Turning deletion protection off before the destroy"
-tofu apply -auto-approve -input=false unlock.tfplan
