@@ -29,8 +29,8 @@ steps:
       - name: QUERY_TYPE
         type: environment
 
-  # A step's configuration does not reach the next steps, and run_query and
-  # emit_query_result default to dml: name the type on each step that reads it.
+  # A step's configuration does not reach the next steps: name the type on
+  # each step that reads it (run_query refuses a missing type).
   - name: run query
     type: script
     file: $SERVICE_PATH/scripts/run_query
