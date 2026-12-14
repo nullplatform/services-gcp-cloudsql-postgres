@@ -320,6 +320,12 @@ assert_eq "" "$(get "$NO_RN_DEL" NETWORK)" "no network on delete stays empty, no
 expect_ok "read needs neither region nor network" "$NO_RN" "$(ctx create.json '.type = "custom" | .slug = "read"')"
 expect_ok "a link action needs neither region nor network" "$NO_RN" "$(ctx link.json)"
 
+echo "== a service delete ignores the default parameters the platform fills in =="
+UPGRADED='{"database_name":"orders","instance_name":"orders-db-9f8e7d6c","postgres_version":"17","tier":"db-custom-2-7680","disk_size_gb":50,"backup_retention_days":14,"high_availability":true}'
+DEFAULTS='{"postgres_version":"16","tier":"db-g1-small","disk_size_gb":10,"backup_retention_days":7,"high_availability":false}'
+DEL_DEF=$(run_bc "$TMP/values.yaml" "$(ctx create.json ".type = \"delete\" | .service.attributes = $UPGRADED | .parameters = $DEFAULTS")")
+assert_eq '"17"|"db-custom-2-7680"|50|14|true' "$(get "$DEL_DEF" TOFU_VARIABLES | jq -r '[.postgres_version, .tier, .disk_size_gb, .backup_retention_days, .high_availability] | map(tojson) | join("|")')" "delete keeps the stored version, tier, disk, backups and HA"
+
 echo "== delete after a failed create: placeholders keep tofu destroy past the variable validations =="
 # The create failed before writing any attribute, and no placement is set:
 # tofu destroy evaluates every validation, and "" fails database_name, region
