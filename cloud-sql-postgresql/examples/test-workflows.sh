@@ -139,4 +139,15 @@ for v in OUTPUT_DIR TOFU_MODULE_DIR TOFU_INIT_VARIABLES TOFU_VARIABLES NP_SKIP_T
   assert_contains " $PERM_OUTS " " $v " "build permissions context declares $v"
 done
 
+echo "== every step that reads QUERY_TYPE gets it from its own configuration =="
+# A step's configuration does not reach the next steps, and run_query refuses
+# a missing type: each query step names the type of its workflow.
+for pair in run-ddl-query:ddl run-dml-query:dml; do
+  w=${pair%%:*}; want=${pair##*:}
+  for script in validate_query_type run_query emit_query_result; do
+    got=$(wf "$w" "[.steps[] | select(.file | endswith(\"/$script\"))][0].configuration.QUERY_TYPE // \"missing\"")
+    assert_eq "$want" "$got" "$w: $script gets QUERY_TYPE=$want"
+  done
+done
+
 finish_tests
