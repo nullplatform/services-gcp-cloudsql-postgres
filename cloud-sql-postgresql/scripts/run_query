@@ -112,7 +112,7 @@ if [ "$STATUS" -ne 0 ]; then
   # Only psql's error lines, not rows printed before the failure.
   ERROR=$(grep -E '^(psql:|ERROR:|FATAL:)' "$ERROR_FILE" | tail -n 5 | jq -Rs .)
   rm -f "$ERROR_FILE"
-  np service action update --results "{\"error\": $ERROR, \"results\": \"\"}"
+  np service action update --results "{\"error\": $ERROR}"
   exit 1
 fi
 rm -f "$ERROR_FILE"
