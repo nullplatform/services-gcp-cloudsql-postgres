@@ -86,8 +86,12 @@ PG_URL=$(sed 's/#.*//' "$MODULE/locals.tf" | grep 'postgres_url =')
 assert_contains "$PG_URL" 'postgresql://${urlencode(postgresql_role.link.name)}:${urlencode(random_password.link.result)}@' "user and password in the URL"
 assert_contains "$PG_URL" "sslmode=require" "postgres_url has sslmode=require"
 assert_eq "present" "$(sed -n '/output "postgres_url"/,/^}/p' "$MODULE/outputs.tf" 2>/dev/null | grep -q 'sensitive   = true' && echo present || echo absent)" "postgres_url marked sensitive"
+PG_URL_NODE=$(sed 's/#.*//' "$MODULE/locals.tf" | grep 'postgres_url_node =')
+assert_eq '  postgres_url_node = "${local.postgres_url}&uselibpqcompat=true"' "$PG_URL_NODE" "postgres_url_node is postgres_url plus uselibpqcompat=true"
+assert_eq "absent" "$(sed 's/#.*//' "$MODULE/locals.tf" | grep 'postgres_url *=' | grep -q uselibpqcompat && echo present || echo absent)" "postgres_url stays libpq-valid (no uselibpqcompat)"
+assert_eq "present" "$(sed -n '/output "postgres_url_node"/,/^}/p' "$MODULE/outputs.tf" 2>/dev/null | grep -q 'sensitive   = true' && echo present || echo absent)" "postgres_url_node marked sensitive"
 
-for o in username password jdbc_url postgres_url; do
+for o in username password jdbc_url postgres_url postgres_url_node; do
   assert_eq "present" "$(grep -q "output \"$o\"" "$MODULE/outputs.tf" 2>/dev/null && echo present || echo absent)" "output $o declared"
 done
 assert_eq "present" "$(sed -n '/output "password"/,/^}/p' "$MODULE/outputs.tf" 2>/dev/null | grep -q 'sensitive   = true' && echo present || echo absent)" "password marked sensitive"
