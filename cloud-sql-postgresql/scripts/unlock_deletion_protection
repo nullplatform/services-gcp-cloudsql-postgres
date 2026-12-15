@@ -52,7 +52,10 @@ else
   # absolute path right after it is used, and on every way out.
   UNLOCK_PLAN="$PWD/unlock.tfplan"
   trap 'rm -f "$UNLOCK_PLAN"' EXIT
-  tofu plan -input=false -out=unlock.tfplan -var-file=terraform.tfvars.json || { rm -f "$UNLOCK_PLAN"; exit 1; }
+  # The plan targets the instance alone: after a create that stopped halfway,
+  # the database or the admin user may still be missing, and the destroy that
+  # follows removes whatever exists, so they are never created here.
+  tofu plan -input=false -target=google_sql_database_instance.instance -out=unlock.tfplan -var-file=terraform.tfvars.json || { rm -f "$UNLOCK_PLAN"; exit 1; }
 
   # Allowed: no-op/read anywhere, and an in-place update of the instance that
   # is the same before and after once the two guards are left out. Values the

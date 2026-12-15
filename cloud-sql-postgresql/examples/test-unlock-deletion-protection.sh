@@ -40,6 +40,7 @@ run_unlock() {
 echo "== a plan that only flips the two guards is applied =="
 assert_eq "0" "$(run_unlock "TOFU_STUB_PLAN_JSON=$(change '["update"]' "$LOCKED" "$UNLOCKED")")" "unlock passes"
 assert_contains "$(cat "$TMP/tofu.log")" "apply -auto-approve -input=false unlock.tfplan" "applies the checked plan"
+assert_contains "$(cat "$TMP/tofu.log")" "plan -input=false -target=google_sql_database_instance.instance -out=unlock.tfplan" "plans the instance alone, so a database or user a half-finished create left out is not created"
 assert_eq "absent" "$([ -e "$TMP/out/unlock.tfplan" ] && echo present || echo absent)" "the saved plan is removed"
 
 echo "== an instance already unlocked (created before this version) is a no-op =="
