@@ -71,14 +71,15 @@ KEYWORDS=$(jq -rn --arg q "$QUERY" '
   | if test("^[A-Za-z]") then (capture("^(?<k>[A-Za-z]+)").k | ascii_upcase) else "?" end')
 
 # Schema DDL only: statements on roles, privileges, databases, extensions or
-# server settings, functions and procedures (their body runs later, unchecked),
+# server settings, ownership (OWNER TO, DROP OWNED; OWNED BY alone is a sequence
+# option), functions and procedures (their body runs later, unchecked),
 # and GRANT, REVOKE, AUTHORIZATION or UESCAPE anywhere in the text, are refused even though they
 # start with an allowed keyword. They change who can do what, not the schema.
 if [ "$QUERY_TYPE" = "ddl" ]; then
   PRIVILEGED=$(jq -rn --arg q "$QUERY" '
     $q | ascii_upcase | gsub("\\s+"; " ")
     | [(scan("(CREATE|ALTER|DROP) (ROLE|USER|GROUP|DATABASE|EXTENSION|SYSTEM|SERVER|SUBSCRIPTION|PUBLICATION|EVENT TRIGGER|POLICY)") | join(" ")),
-       scan("ALTER DEFAULT PRIVILEGES"), scan("SECURITY DEFINER"), scan("OWNER TO"),
+       scan("ALTER DEFAULT PRIVILEGES"), scan("SECURITY DEFINER"), scan("OWNER TO"), scan("\\bDROP OWNED\\b"),
        scan("\\b(GRANT|REVOKE|AUTHORIZATION|UESCAPE)\\b"),
        (scan("CREATE (OR REPLACE )?(FUNCTION|PROCEDURE)") | map(select(. != null)) | join(" "))]
     | flatten | unique | join(", ")')

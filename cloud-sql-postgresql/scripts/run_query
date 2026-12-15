@@ -86,12 +86,13 @@ SQL_FILE="${OUTPUT_DIR}/query-${ACTION_ID:-$RANDOM}.sql"
 ERROR_FILE="${OUTPUT_DIR}/query-errors-${ACTION_ID:-$RANDOM}.txt"
 printf '%s\n' "$QUERY" > "$SQL_FILE"
 
-# DML results are machine-read by emit_query_result: tuples only, unaligned.
-# Several DDL statements apply together or not at all.
-PSQL_FLAGS=()
+# Several statements apply together or not at all, DML and DDL alike: with
+# ON_ERROR_STOP, a failed statement rolls back the ones before it. DML results
+# are machine-read by emit_query_result: tuples only, unaligned (the
+# transaction's BEGIN and COMMIT are not printed).
+PSQL_FLAGS=(--single-transaction)
 case "$QUERY_TYPE" in
-  dml) PSQL_FLAGS=(-t -A -F ',') ;;
-  ddl) PSQL_FLAGS=(--single-transaction) ;;
+  dml) PSQL_FLAGS+=(-t -A -F ',') ;;
 esac
 
 echo "Running the ${QUERY_TYPE} query on ${DB_HOST}/${DB_NAME} as ${DB_USER}"
