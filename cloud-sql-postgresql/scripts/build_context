@@ -123,40 +123,46 @@ if [ "${ACTION_SOURCE:-service}" = "service" ] && [[ "$ACTION_TYPE" =~ ^(create|
   SERVICE_WRITE=true
 fi
 
-if [ -z "$DATABASE_NAME" ] && [ "$SERVICE_WRITE" = "true" ]; then
-  echo "ERROR: database_name is required" >&2
+# refuse <message> [<detail>] — stops a create or update on a parameter the
+# user can fix. The message goes to the log and to the action's messages, so
+# the person who ran the action sees why it failed. A failure to send it does
+# not hide the refusal.
+refuse() {
+  echo "ERROR: $1" >&2
+  [ -z "${2:-}" ] || echo "       $2" >&2
+  local text="$1${2:+ $2}" entity="service"
+  [ "${ACTION_SOURCE:-service}" = "link" ] && entity="link"
+  np "$entity" action update --messages "$(jq -nc --arg m "$text" '[{level: "error", message: $m}]')" >/dev/null \
+    || echo "WARN: could not add the error to the action's messages" >&2
   exit 1
+}
+
+if [ -z "$DATABASE_NAME" ] && [ "$SERVICE_WRITE" = "true" ]; then
+  refuse "database_name is required"
 fi
 
 if [ -n "$DATABASE_NAME" ] && [[ ! "$DATABASE_NAME" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then
-  echo "ERROR: invalid database_name '${DATABASE_NAME}'" >&2
-  echo "       (expected 1-63 lowercase letters, digits and underscores, starting with a letter)" >&2
-  exit 1
+  refuse "invalid database_name '${DATABASE_NAME}'" "(expected 1-63 lowercase letters, digits and underscores, starting with a letter)"
 fi
 
 if [[ ! "$POSTGRES_VERSION" =~ ^(15|16|17)$ ]]; then
-  echo "ERROR: invalid postgres_version '${POSTGRES_VERSION}' (expected 15, 16 or 17)" >&2
-  exit 1
+  refuse "invalid postgres_version '${POSTGRES_VERSION}' (expected 15, 16 or 17)"
 fi
 
 if [[ ! "$TIER" =~ ^db-(f1-micro|g1-small|custom-[0-9]+-[0-9]+)$ ]]; then
-  echo "ERROR: invalid tier '${TIER}' (expected db-f1-micro, db-g1-small or db-custom-<vCPUs>-<MB>)" >&2
-  exit 1
+  refuse "invalid tier '${TIER}' (expected db-f1-micro, db-g1-small or db-custom-<vCPUs>-<MB>)"
 fi
 
 if [[ ! "$DISK_SIZE_GB" =~ ^[0-9]+$ ]] || [ "$DISK_SIZE_GB" -lt 10 ]; then
-  echo "ERROR: invalid disk_size_gb '${DISK_SIZE_GB}' (expected an integer of at least 10)" >&2
-  exit 1
+  refuse "invalid disk_size_gb '${DISK_SIZE_GB}' (expected an integer of at least 10)"
 fi
 
 if [[ ! "$BACKUP_RETENTION_DAYS" =~ ^[0-9]+$ ]] || [ "$BACKUP_RETENTION_DAYS" -lt 1 ] || [ "$BACKUP_RETENTION_DAYS" -gt 365 ]; then
-  echo "ERROR: invalid backup_retention_days '${BACKUP_RETENTION_DAYS}' (expected an integer between 1 and 365)" >&2
-  exit 1
+  refuse "invalid backup_retention_days '${BACKUP_RETENTION_DAYS}' (expected an integer between 1 and 365)"
 fi
 
 if [[ ! "$HIGH_AVAILABILITY" =~ ^(true|false)$ ]]; then
-  echo "ERROR: invalid high_availability '${HIGH_AVAILABILITY}' (expected true or false)" >&2
-  exit 1
+  refuse "invalid high_availability '${HIGH_AVAILABILITY}' (expected true or false)"
 fi
 
 # A major version can only go up. Cloud SQL upgrades it in place (the google
@@ -170,9 +176,7 @@ if [ "$SERVICE_WRITE" = "true" ] && [ "$ACTION_TYPE" = "update" ] && [[ ! "$CURR
 fi
 if [ "$SERVICE_WRITE" = "true" ] && [[ "$CURRENT_VERSION" =~ ^[0-9]+$ ]] \
   && [ "$POSTGRES_VERSION" -lt "$CURRENT_VERSION" ]; then
-  echo "ERROR: postgres_version cannot go down from ${CURRENT_VERSION} to ${POSTGRES_VERSION}" >&2
-  echo "       A major version upgrade is irreversible." >&2
-  exit 1
+  refuse "postgres_version cannot go down from ${CURRENT_VERSION} to ${POSTGRES_VERSION}." "A major version upgrade is irreversible."
 fi
 
 # A major version upgrade runs on its own: combined with a tier, disk, backup
@@ -191,9 +195,7 @@ if [ "$SERVICE_WRITE" = "true" ] && [ "$ACTION_TYPE" = "update" ] \
      | map(select($stored[.key] != null and ($stored[.key] | tostring) != .value) | .key)
      | join(", ")')
   if [ -n "$CHANGED_WITH_VERSION" ]; then
-    echo "ERROR: postgres_version changes from ${CURRENT_VERSION} to ${POSTGRES_VERSION} together with: ${CHANGED_WITH_VERSION}" >&2
-    echo "       Run the major version upgrade in its own update, then change the rest." >&2
-    exit 1
+    refuse "postgres_version changes from ${CURRENT_VERSION} to ${POSTGRES_VERSION} together with: ${CHANGED_WITH_VERSION}." "Run the major version upgrade in its own update, then change the rest."
   fi
 fi
 
