@@ -113,6 +113,7 @@ assert_eq "absent" "$([ -e "$TMP/out/query-output-act-1.txt" ] && echo present |
 echo "== DML is tuples-only =="
 assert_eq "0" "$(run_query dml 'INSERT INTO t VALUES (1);')" "dml exits 0"
 assert_eq "1" "$(grep -c -- '-t -A -F' "$TMP/psql.log")" "dml uses -t -A -F"
+assert_eq "1" "$(grep -c -- '-v ON_ERROR_STOP=1 --single-transaction -t -A -F' "$TMP/psql.log")" "several DML statements run in one transaction that stops on the first error"
 
 echo "== a failing statement fails the action and reports the error =="
 assert_eq "1" "$(run_query ddl 'DROP TABLE missing;' PSQL_STUB_FAIL=true)" "failing query exits 1"
@@ -144,6 +145,12 @@ assert_eq "1" "$(vq ddl 'ALTER USER npadmin WITH PASSWORD x')" "ddl refuses user
 assert_eq "1" "$(vq ddl 'ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO PUBLIC')" "ddl refuses default privileges"
 assert_eq "1" "$(vq ddl 'CREATE EXTENSION dblink')" "ddl refuses extensions"
 assert_eq "1" "$(vq ddl 'ALTER TABLE t OWNER TO someone')" "ddl refuses ownership changes"
+assert_eq "1" "$(vq ddl 'DROP OWNED BY someone')" "ddl refuses DROP OWNED"
+assert_eq "1" "$(vq ddl $'drop\n  owned by someone CASCADE')" "ddl refuses DROP OWNED in any case or spacing"
+assert_eq "0" "$(vq ddl 'ALTER SEQUENCE s OWNED BY t.id')" "a sequence OWNED BY its column is fine"
+assert_eq "0" "$(vq ddl 'ALTER TABLE t DROP owned_by')" "dropping a column named owned_by is fine"
+rm -f "$TMP/np-vq.log"; vq ddl 'DROP OWNED BY someone' >/dev/null
+assert_eq "1" "$(grep -c 'found: DROP OWNED\.' "$TMP/np-vq.log" || true)" "the DROP OWNED refusal names the statement"
 rm -f "$TMP/np-vq.log"; vq ddl 'DROP ROLE someone' >/dev/null
 assert_eq "1" "$(grep -c 'found: DROP ROLE\.' "$TMP/np-vq.log" || true)" "the refusal names the statement"
 assert_eq "1" "$(vq ddl "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'GRANT r TO u'")" "ddl refuses GRANT inside a function body"

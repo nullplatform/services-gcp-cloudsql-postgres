@@ -140,7 +140,7 @@ links to two instances would both try to export `DATABASE_URL`.
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
 | `read` | Read action | Reports current attributes; touches nothing in GCP |
 | `run-ddl-query` | Custom action | Runs a DDL statement (CREATE, ALTER, DROP, TRUNCATE) as the administrator |
-| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE) as the query role `u_query_dml`; a SELECT returns its rows as JSON |
+| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE) as the query role `u_query_dml`; a SELECT returns its rows as JSON. Several statements run in one transaction: if one fails, none is applied |
 
 The two query actions check the statement type first and run `psql` from the
 worker pod over TLS on the private IP, like the link workflows.
