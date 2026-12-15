@@ -19,6 +19,16 @@ change() {
   jq -nc --arg addr "$INSTANCE" --argjson a "$1" --argjson b "$2" --argjson af "$3" \
     '{resource_changes: [{address: $addr, type: "google_sql_database_instance", change: {actions: $a, before: $b, after: $af}}]}'
 }
+# state_with <tier> — the current state as `tofu show -json` prints it, with
+# the instance as Cloud SQL has it.
+state_with() {
+  jq -nc --arg tier "$1" '{values: {root_module: {resources: [{address: "google_sql_database_instance.instance", values: {
+    name: "db-real", project: "proj-real", region: "southamerica-east1", database_version: "POSTGRES_17",
+    settings: [{tier: $tier, disk_size: 20, availability_type: "ZONAL",
+                ip_configuration: [{private_network: "projects/p/global/networks/n"}],
+                backup_configuration: [{backup_retention_settings: [{retained_backups: 5}]}],
+                user_labels: {"managed-by": "nullplatform", "service-id": "svc-1", team: "x"}}]}}]}}}'
+}
 LOCKED='{"deletion_protection":true,"name":"db-1","settings":[{"tier":"db-g1-small","deletion_protection_enabled":true}]}'
 UNLOCKED='{"deletion_protection":false,"name":"db-1","settings":[{"tier":"db-g1-small","deletion_protection_enabled":false}]}'
 
@@ -31,6 +41,7 @@ run_unlock() {
     export OUTPUT_DIR="$TMP/out" TOFU_MODULE_DIR="$TMP/module"
     export TOFU_VARIABLES='{"service_id":"svc-1","deletion_protection":false}'
     export TOFU_STUB_STATE_LIST="$INSTANCE"
+    TOFU_STUB_STATE_JSON=$(state_with db-g1-small); export TOFU_STUB_STATE_JSON
     local kv
     for kv in "$@"; do export "${kv?}"; done
     bash "$SERVICE_PATH/scripts/unlock_deletion_protection" >/dev/null 2>&1
@@ -64,6 +75,21 @@ UNKNOWN=$(jq -nc --argjson b "$LOCKED" --argjson a "$(echo "$UNLOCKED" | jq -c '
   '{resource_changes: [{address: "google_sql_database_instance.instance", type: "google_sql_database_instance", change: {actions: ["update"], before: $b, after: $a, after_unknown: {name: true}}}]}')
 assert_eq "0" "$(run_unlock "TOFU_STUB_PLAN_JSON=$UNKNOWN")" "a value the plan does not know yet is not a difference"
 
+echo "== the plan uses the instance as it is in the state, not the service attributes =="
+# A create that failed leaves the attributes at the specification defaults
+# (db-g1-small, 16, 10 GB) while the instance has what was asked for.
+assert_eq "0" "$(run_unlock "TOFU_STUB_STATE_JSON=$(state_with db-f1-micro)" "TOFU_STUB_PLAN_JSON=$(change '["update"]' "$LOCKED" "$UNLOCKED")" 'TOFU_VARIABLES={"service_id":"svc-1","deletion_protection":false,"tier":"db-g1-small","postgres_version":"16","disk_size_gb":10,"high_availability":false,"backup_retention_days":7,"labels":{},"region":"","network":"","instance_name":"x","project_id":"p"}')" "unlock passes"
+TFVARS=$(cat "$TMP/out/terraform.tfvars.json")
+assert_eq "db-f1-micro" "$(printf '%s' "$TFVARS" | jq -r .tier)" "tier from the state"
+assert_eq "17" "$(printf '%s' "$TFVARS" | jq -r .postgres_version)" "version from the state"
+assert_eq "20 5 false" "$(printf '%s' "$TFVARS" | jq -r '"\(.disk_size_gb) \(.backup_retention_days) \(.high_availability)"')" "disk, backups and HA from the state"
+assert_eq "db-real proj-real southamerica-east1 projects/p/global/networks/n" "$(printf '%s' "$TFVARS" | jq -r '"\(.instance_name) \(.project_id) \(.region) \(.network)"')" "names and network from the state, even when the delete brings them empty"
+assert_eq '{"team":"x"}' "$(printf '%s' "$TFVARS" | jq -c .labels)" "labels from the state, without the ones the module adds"
+assert_eq "false svc-1" "$(printf '%s' "$TFVARS" | jq -r '"\(.deletion_protection) \(.service_id)"')" "the guards stay off and the service id is kept"
+assert_eq "1" "$(run_unlock TOFU_STUB_FAIL=show-state)" "a failed state read stops the unlock"
+assert_eq "0" "$(grep -c '^tofu plan' "$TMP/tofu.log" || true)" "and nothing is planned"
+assert_eq "1" "$(run_unlock 'TOFU_STUB_STATE_JSON={"values":{"root_module":{"resources":[]}}}')" "a state without the instance's values stops the unlock"
+
 echo "== no instance in the state: nothing to unlock =="
 assert_eq "0" "$(run_unlock TOFU_STUB_STATE_LIST=)" "exits 0"
 assert_eq "0" "$(grep -c '^tofu plan' "$TMP/tofu.log" || true)" "no plan, no apply"
@@ -84,6 +110,7 @@ sourced_unlock() {
     export OUTPUT_DIR="$TMP/out" TOFU_MODULE_DIR="$TMP/module"
     export TOFU_VARIABLES='{"service_id":"svc-1","deletion_protection":false}'
     export TOFU_STUB_STATE_LIST="$INSTANCE"
+    TOFU_STUB_STATE_JSON=$(state_with db-g1-small); export TOFU_STUB_STATE_JSON
     local kv
     for kv in "$@"; do export "${kv?}"; done
     bash -c 'source "$1" >/dev/null 2>&1 && { [ -e "$OUTPUT_DIR/unlock.tfplan" ] && echo plan-left; echo destroy-ran; }' _ "$TMP/unlock-no-e"

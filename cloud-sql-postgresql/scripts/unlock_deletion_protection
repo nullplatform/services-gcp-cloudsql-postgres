@@ -48,6 +48,35 @@ STATE_ADDRESSES=$(tofu state list) || { echo "ERROR: could not read the state; n
 if ! printf '%s\n' "$STATE_ADDRESSES" | grep -qx 'google_sql_database_instance.instance'; then
   echo "No instance in the state: nothing to unlock."
 else
+  # The plan uses the instance's own values from the state, not the service
+  # attributes: after a create that failed, the attributes still hold the
+  # specification defaults, and any drift (a failed update, a change made in
+  # the console) would otherwise read as a change the check refuses. Only the
+  # two guards differ from what is there; names and network come along too,
+  # since a delete may arrive with them empty. The steps share one shell, so
+  # the destroy that follows plans with these same values.
+  STATE_JSON=$(tofu show -json) || { echo "ERROR: could not read the state; nothing was unlocked." >&2; exit 1; }
+  TOFU_VARIABLES=$(printf '%s' "$STATE_JSON" | jq -ec --argjson vars "$TOFU_VARIABLES" '
+    [.values.root_module.resources[]? | select(.address == "google_sql_database_instance.instance")][0].values
+    | select(. != null)
+    | {
+        instance_name:         .name,
+        project_id:            .project,
+        region:                .region,
+        network:               .settings[0].ip_configuration[0].private_network,
+        postgres_version:      (.database_version // "" | sub("^POSTGRES_"; "")),
+        tier:                  .settings[0].tier,
+        disk_size_gb:          .settings[0].disk_size,
+        high_availability:     (.settings[0].availability_type == "REGIONAL"),
+        backup_retention_days: .settings[0].backup_configuration[0].backup_retention_settings[0].retained_backups,
+        labels:                (.settings[0].user_labels // {} | del(.["managed-by"], .["service-id"]))
+      }
+    | with_entries(select(.value != null and .value != ""))
+    | $vars + .') || { echo "ERROR: the state has no readable instance; nothing was unlocked." >&2; exit 1; }
+  # The state holds the administrator password: keep it no longer than needed.
+  unset STATE_JSON
+  printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json || exit 1
+
   # The saved plan holds every value in clear text: it is removed by its
   # absolute path right after it is used, and on every way out.
   UNLOCK_PLAN="$PWD/unlock.tfplan"
