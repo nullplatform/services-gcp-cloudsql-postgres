@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Worker image: the bridge runs the entrypoint on every action. Add the tools your steps need.
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.7
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 
 # OpenTofu, pinned, so no action downloads it at runtime. Keep TOFU_VERSION in
 # sync with .github/workflows/terraform.yml and with scripts/do_tofu's fallback.
