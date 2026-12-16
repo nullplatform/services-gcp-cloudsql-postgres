@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Features
+
+* export a postgresql:// URL for drivers that do not take JDBC ([4717693](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/471769321878c11d7ad924aabdb12b70fd4b7c67))
+* keep deletion protection on until the delete action ([5e04940](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/5e04940227fc101bc4f9d8b1f0432ab66f0dfe25))
+
 ## [1.2.0](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.1.1...v1.2.0) (2026-12-16)
 
 
