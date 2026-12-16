@@ -39,9 +39,11 @@ if [ -z "$HOSTNAME_ATTR" ]; then
   exit 1
 fi
 
-# One working directory per action, so two queries at once do not share
-# .terraform/. They share the state, which the gcs backend locks.
-OUTPUT_DIR="/tmp/np-query-${ACTION_ID}"
+# One working directory per service, reused by every DML action, as the
+# service and link actions do (np-service-<id>, np-link-<id>): the providers
+# are downloaded once and no directory piles up per action. Two DML actions at
+# once share the state too, and the gcs backend lock fails the second.
+OUTPUT_DIR="/tmp/np-query-${SERVICE_ID}"
 mkdir -p "$OUTPUT_DIR"
 TOFU_MODULE_DIR="$SERVICE_PATH/permissions"
 

@@ -112,7 +112,8 @@ echo "psql exit status ${STATUS}, output $(wc -c < "$QUERY_OUTPUT_FILE" | tr -d 
 if [ "$STATUS" -ne 0 ]; then
   # Only psql's error lines, not rows printed before the failure.
   ERROR=$(grep -E '^(psql:|ERROR:|FATAL:)' "$ERROR_FILE" | tail -n 5 | jq -Rs .)
-  rm -f "$ERROR_FILE"
+  # Rows printed before the failure are not sent anywhere: drop them too.
+  rm -f "$ERROR_FILE" "$QUERY_OUTPUT_FILE"
   np service action update --results "{\"error\": $ERROR}"
   exit 1
 fi

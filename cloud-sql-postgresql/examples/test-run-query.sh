@@ -90,7 +90,7 @@ CTX='{"id":"act-9","service":{"id":"svc-1","attributes":{"hostname":"10.0.0.5"}}
 assert_eq "0" "$(brc "$CTX")" "prepares the query role run"
 BRC_DIR=$(sed -n 's/^OUTPUT_DIR=//p' "$TMP/brc.env")
 BRC_VARS=$(sed -n 's/^TOFU_VARIABLES=//p' "$TMP/brc.env")
-assert_eq "/tmp/np-query-act-9" "$BRC_DIR" "one working directory per action"
+assert_eq "/tmp/np-query-svc-1" "$BRC_DIR" "one working directory per service, reused by every DML action"
 assert_eq "$SERVICE_PATH/permissions" "$(sed -n 's/^TOFU_MODULE_DIR=//p' "$TMP/brc.env")" "uses the permissions module"
 assert_eq 'prefix = "cloud-sql-postgresql/svc-1/query-roles/dml"' "$(grep prefix "$BRC_DIR/backend.hcl")" "in its own state, next to the links"
 assert_eq "u_query_dml read-write cloud-sql-postgresql/svc-1/deployment" "$(jq -r '"\(.username) \(.access_level) \(.deployment_state_prefix)"' <<< "$BRC_VARS")" "read-write role that only reads the deployment state"
@@ -118,6 +118,7 @@ assert_eq "1" "$(grep -c -- '-v ON_ERROR_STOP=1 --single-transaction -t -A -F' "
 echo "== a failing statement fails the action and reports the error =="
 assert_eq "1" "$(run_query ddl 'DROP TABLE missing;' PSQL_STUB_FAIL=true)" "failing query exits 1"
 assert_eq "1" "$(grep -c 'np service action update --results {"error": ".*does not exist' "$TMP/np.log")" "error sent to the action results"
+assert_eq "0" "$(find "$TMP/out" -name 'query-*' | wc -l | tr -d ' ')" "a failed query leaves no query, output or error file behind"
 
 echo "== no instance in the state: fails before psql =="
 assert_eq "1" "$(run_query ddl 'CREATE TABLE t (id int);' TOFU_STUB_OUTPUT_hostname=)" "missing hostname exits 1"
@@ -149,6 +150,11 @@ assert_eq "1" "$(vq ddl 'DROP OWNED BY someone')" "ddl refuses DROP OWNED"
 assert_eq "1" "$(vq ddl $'drop\n  owned by someone CASCADE')" "ddl refuses DROP OWNED in any case or spacing"
 assert_eq "0" "$(vq ddl 'ALTER SEQUENCE s OWNED BY t.id')" "a sequence OWNED BY its column is fine"
 assert_eq "0" "$(vq ddl 'ALTER TABLE t DROP owned_by')" "dropping a column named owned_by is fine"
+assert_eq "0" "$(vq ddl 'ALTER TABLE t DROP user_id')" "dropping a column whose name starts with user is fine"
+assert_eq "0" "$(vq ddl 'ALTER TABLE t DROP COLUMN group_name, ADD COLUMN role_name text')" "column names that start with group or role are fine"
+assert_eq "1" "$(vq ddl 'DROP USER someone')" "ddl still refuses DROP USER"
+assert_eq "1" "$(vq ddl 'CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING')" "ddl refuses rules"
+assert_eq "1" "$(vq ddl 'create or replace rule r as on update to t do also nothing')" "ddl refuses rules in any case"
 rm -f "$TMP/np-vq.log"; vq ddl 'DROP OWNED BY someone' >/dev/null
 assert_eq "1" "$(grep -c 'found: DROP OWNED\.' "$TMP/np-vq.log" || true)" "the DROP OWNED refusal names the statement"
 rm -f "$TMP/np-vq.log"; vq ddl 'DROP ROLE someone' >/dev/null
