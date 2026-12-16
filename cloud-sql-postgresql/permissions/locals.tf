@@ -34,10 +34,11 @@ locals {
 
   jdbc_url = "jdbc:postgresql://${local.server.hostname}:${local.server.port}/${local.server.database_name}?sslmode=require"
 
-  # The same database as a libpq URI, credentials included, for drivers that
-  # take one string and do not speak JDBC (Node's pg, Prisma, psql, Python).
-  # The password is alphanumeric (random_password.link), so it needs no
-  # escaping; urlencode keeps that true if the generator ever changes.
+  # The same database as a libpq URI, credentials included, for clients that
+  # take one string and do not speak JDBC (psql, Python). Node's pg uses
+  # postgres_url_node below. The password is alphanumeric
+  # (random_password.link), so it needs no escaping; urlencode covers most
+  # characters if the generator ever changes, though it writes a space as "+".
   postgres_url = "postgresql://${urlencode(postgresql_role.link.name)}:${urlencode(random_password.link.result)}@${local.server.hostname}:${local.server.port}/${local.server.database_name}?sslmode=require"
 
   # The same URL for Node's pg. pg-connection-string 2.x reads sslmode=require
