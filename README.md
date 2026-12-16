@@ -160,7 +160,7 @@ Limits:
 - No statement or lock timeout is set: a DDL that waits for a lock (and the
   queries queued behind it) waits until it gets it or the action is stopped.
 - Every query runs in one transaction, so statements that cannot run inside
-  one (`CREATE INDEX CONCURRENTLY`, `VACUUM`) fail.
+  one (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`) fail.
 - The DDL check reads statement keywords only: a `CREATE TABLE ... AS` whose
   `WITH` changes rows runs that change as the administrator.
 

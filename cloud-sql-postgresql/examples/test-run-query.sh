@@ -90,7 +90,7 @@ CTX='{"id":"act-9","service":{"id":"svc-1","attributes":{"hostname":"10.0.0.5"}}
 assert_eq "0" "$(brc "$CTX")" "prepares the query role run"
 BRC_DIR=$(sed -n 's/^OUTPUT_DIR=//p' "$TMP/brc.env")
 BRC_VARS=$(sed -n 's/^TOFU_VARIABLES=//p' "$TMP/brc.env")
-assert_eq "/tmp/np-query-act-9" "$BRC_DIR" "one working directory per action"
+assert_eq "/tmp/np-query-svc-1" "$BRC_DIR" "one working directory per service, reused by every DML action"
 assert_eq "$SERVICE_PATH/permissions" "$(sed -n 's/^TOFU_MODULE_DIR=//p' "$TMP/brc.env")" "uses the permissions module"
 assert_eq 'prefix = "cloud-sql-postgresql/svc-1/query-roles/dml"' "$(grep prefix "$BRC_DIR/backend.hcl")" "in its own state, next to the links"
 assert_eq "u_query_dml read-write cloud-sql-postgresql/svc-1/deployment" "$(jq -r '"\(.username) \(.access_level) \(.deployment_state_prefix)"' <<< "$BRC_VARS")" "read-write role that only reads the deployment state"
