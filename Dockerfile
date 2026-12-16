@@ -8,8 +8,8 @@ ARG TOFU_VERSION=1.13.11
 # The tarballs' SHA-256, from the release's tofu_<version>_SHA256SUMS. Pinned
 # here rather than fetched with the tarball, so a tampered release fails the
 # build. Update both with TOFU_VERSION.
-ARG TOFU_SHA256_AMD64=b34b327cc1ef07178207b6f2cd1f5276537d3e5b7be316500f6dac50d4c0a857
-ARG TOFU_SHA256_ARM64=5dc196dde75b667e4806d358310ec96742774cd0993c54c1237efee5644b69b8
+ARG TOFU_SHA256_AMD64=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
+ARG TOFU_SHA256_ARM64=f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa
 # TARGETARCH is a BuildKit built-in and is empty under the legacy builder.
 ARG TARGETARCH
 RUN set -eu; \
