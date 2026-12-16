@@ -34,10 +34,10 @@ UNLOCKED='{"deletion_protection":false,"name":"db-1","settings":[{"tier":"db-g1-
 
 # run_unlock [VAR=value...] — prints the exit code.
 run_unlock() {
-  rm -rf "$TMP/out"; mkdir -p "$TMP/out"; : > "$TMP/tofu.log"
+  rm -rf "$TMP/out"; mkdir -p "$TMP/out"; : > "$TMP/tofu.log"; : > "$TMP/np.log"
   printf 'bucket = "b"\nprefix = "p"\n' > "$TMP/out/backend.hcl"
   (
-    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu.log"
+    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu.log" NP_STUB_LOG="$TMP/np.log"
     export OUTPUT_DIR="$TMP/out" TOFU_MODULE_DIR="$TMP/module"
     export TOFU_VARIABLES='{"service_id":"svc-1","deletion_protection":false}'
     export TOFU_STUB_STATE_LIST="$INSTANCE"
@@ -103,10 +103,10 @@ echo "== sourced like a workflow step (bash 4+: no set -e), the destroy still ru
 sed 's/^set -euo pipefail$/set -uo pipefail/' "$SERVICE_PATH/scripts/unlock_deletion_protection" > "$TMP/unlock-no-e"
 # sourced_unlock [VAR=value...] — prints what ran after the step and its exit code.
 sourced_unlock() {
-  rm -rf "$TMP/out"; mkdir -p "$TMP/out"; : > "$TMP/tofu.log"
+  rm -rf "$TMP/out"; mkdir -p "$TMP/out"; : > "$TMP/tofu.log"; : > "$TMP/np.log"
   printf 'bucket = "b"\nprefix = "p"\n' > "$TMP/out/backend.hcl"
   (
-    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu.log"
+    export PATH="$SCRIPT_DIR/stub-bin:$PATH" TOFU_STUB_LOG="$TMP/tofu.log" NP_STUB_LOG="$TMP/np.log"
     export OUTPUT_DIR="$TMP/out" TOFU_MODULE_DIR="$TMP/module"
     export TOFU_VARIABLES='{"service_id":"svc-1","deletion_protection":false}'
     export TOFU_STUB_STATE_LIST="$INSTANCE"
@@ -133,5 +133,13 @@ for failing in init state plan show show-state show-plan show-empty apply; do
   assert_eq "absent" "$([ -e "$TMP/out/unlock.tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
 done
 assert_eq "no" "$(went_on "$(sourced_unlock "TOFU_STUB_PLAN_JSON=$(change '["delete","create"]' "$LOCKED" "$UNLOCKED")")")" "a refused plan stops the delete with an error"
+
+echo "== the action's messages say when the guards are off =="
+sourced_unlock "$UNLOCK_PLAN_JSON" >/dev/null || true
+assert_contains "$(cat "$TMP/np.log")" '--messages [{"level":"info","message":"Deletion protection is now off on this instance. If the delete does not finish, run an update on the service to turn it back on."}]' "after the unlock apply, the action says the guards are off and how to turn them back on"
+sourced_unlock "$UNLOCK_PLAN_JSON" TOFU_STUB_FAIL=apply >/dev/null || true
+assert_contains "$(cat "$TMP/np.log")" '"level":"error","message":"The delete stopped while turning deletion protection off' "a failed unlock apply says the instance may be left without the guards"
+sourced_unlock "TOFU_STUB_PLAN_JSON=$(change '["delete","create"]' "$LOCKED" "$UNLOCKED")" >/dev/null || true
+assert_eq "0" "$(grep -c -- '--messages' "$TMP/np.log" || true)" "a refused plan applies nothing and says nothing about the guards"
 
 finish_tests

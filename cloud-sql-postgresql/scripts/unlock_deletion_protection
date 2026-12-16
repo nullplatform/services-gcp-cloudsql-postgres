@@ -24,6 +24,15 @@ set -euo pipefail
 : "${TOFU_MODULE_DIR:?TOFU_MODULE_DIR is required}"
 : "${TOFU_VARIABLES:?TOFU_VARIABLES is required}"
 
+# guards_notice <level> <text> — writes the text to the log and to the
+# action's messages, where the person who ran the delete sees it. A failure to
+# send it does not stop the step.
+guards_notice() {
+  if [ "$1" = "error" ]; then echo "ERROR: $2" >&2; else echo "WARN: $2" >&2; fi
+  np service action update --messages "$(jq -nc --arg l "$1" --arg m "$2" '[{level: $l, message: $m}]')" >/dev/null \
+    || echo "WARN: could not add that to the action's messages" >&2
+}
+
 if [ "$(printf '%s' "$TOFU_VARIABLES" | jq -r '.deletion_protection')" != "false" ]; then
   echo "ERROR: unlock runs only with deletion_protection = false (the delete action)" >&2
   exit 1
@@ -113,6 +122,16 @@ else
   fi
 
   echo "Turning deletion protection off before the destroy"
-  tofu apply -auto-approve -input=false unlock.tfplan || { rc=$?; rm -f "$UNLOCK_PLAN"; exit "$rc"; }
+  rc=0
+  tofu apply -auto-approve -input=false unlock.tfplan || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$UNLOCK_PLAN"
+    # The apply may have written the change before it failed.
+    guards_notice error "The delete stopped while turning deletion protection off; the instance may be left without it. Run an update on the service to turn it back on, then retry the delete."
+    exit "$rc"
+  fi
   rm -f "$UNLOCK_PLAN"
+  # From here the instance has no guard until the destroy removes it; if the
+  # destroy fails, the action's messages say how to get the guards back.
+  guards_notice info "Deletion protection is now off on this instance. If the delete does not finish, run an update on the service to turn it back on."
 fi
