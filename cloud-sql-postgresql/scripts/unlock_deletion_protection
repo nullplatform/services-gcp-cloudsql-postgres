@@ -28,7 +28,7 @@ set -euo pipefail
 # action's messages, where the person who ran the delete sees it. A failure to
 # send it does not stop the step.
 guards_notice() {
-  if [ "$1" = "error" ]; then echo "ERROR: $2" >&2; else echo "WARN: $2" >&2; fi
+  if [ "$1" = "error" ]; then echo "ERROR: $2" >&2; else echo "$2"; fi
   np service action update --messages "$(jq -nc --arg l "$1" --arg m "$2" '[{level: $l, message: $m}]')" >/dev/null \
     || echo "WARN: could not add that to the action's messages" >&2
 }
@@ -127,11 +127,11 @@ else
   if [ "$rc" -ne 0 ]; then
     rm -f "$UNLOCK_PLAN"
     # The apply may have written the change before it failed.
-    guards_notice error "The delete stopped while turning deletion protection off; the instance may be left without it. Run an update on the service to turn it back on, then retry the delete."
+    guards_notice error "The delete stopped while turning deletion protection off; the instance may be left without it. The next update on the service turns it back on."
     exit "$rc"
   fi
   rm -f "$UNLOCK_PLAN"
   # From here the instance has no guard until the destroy removes it; if the
   # destroy fails, the action's messages say how to get the guards back.
-  guards_notice info "Deletion protection is now off on this instance. If the delete does not finish, run an update on the service to turn it back on."
+  guards_notice info "Deletion protection is now off on this instance. If the delete does not finish, the next update on the service turns it back on."
 fi

@@ -136,8 +136,8 @@ assert_eq "no" "$(went_on "$(sourced_unlock "TOFU_STUB_PLAN_JSON=$(change '["del
 
 echo "== the action's messages say when the guards are off =="
 sourced_unlock "$UNLOCK_PLAN_JSON" >/dev/null || true
-assert_contains "$(cat "$TMP/np.log")" '--messages [{"level":"info","message":"Deletion protection is now off on this instance. If the delete does not finish, run an update on the service to turn it back on."}]' "after the unlock apply, the action says the guards are off and how to turn them back on"
-sourced_unlock "$UNLOCK_PLAN_JSON" TOFU_STUB_FAIL=apply >/dev/null || true
+assert_contains "$(cat "$TMP/np.log")" '--messages [{"level":"info","message":"Deletion protection is now off on this instance. If the delete does not finish, the next update on the service turns it back on."}]' "after the unlock apply, the action says the guards are off and how to turn them back on"
+assert_contains "$(sourced_unlock "$UNLOCK_PLAN_JSON" TOFU_STUB_FAIL=apply)" "rc=3" "a failed unlock apply exits with tofu's own exit code"
 assert_contains "$(cat "$TMP/np.log")" '"level":"error","message":"The delete stopped while turning deletion protection off' "a failed unlock apply says the instance may be left without the guards"
 sourced_unlock "TOFU_STUB_PLAN_JSON=$(change '["delete","create"]' "$LOCKED" "$UNLOCKED")" >/dev/null || true
 assert_eq "0" "$(grep -c -- '--messages' "$TMP/np.log" || true)" "a refused plan applies nothing and says nothing about the guards"
