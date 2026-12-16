@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.1.0...v1.1.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump nullplatform/scopes/worker-bridge from 2.0.7 to 2.0.9 ([#10](https://github.com/nullplatform/services-gcp-cloudsql-postgres/issues/10)) ([442c5e4](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/442c5e4efd8c4ccbcd83a12453173f92381ab270))
+* **deps:** update dependency opentofu/opentofu to v1.13.11 ([#9](https://github.com/nullplatform/services-gcp-cloudsql-postgres/issues/9)) ([efecd59](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/efecd59e6f331040a7578a9a8ec49f8f43914ba4))
+
 ## [1.1.0](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.0.1...v1.1.0) (2026-11-19)
 
 
