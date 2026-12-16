@@ -317,7 +317,8 @@ refuses it if anything other than the two guards would change.
 Instances created by an earlier version get the guards on their next update.
 The unlock step plans with the instance's values from the state, so a delete
 also works when the stored attributes do not match the instance (a create
-that failed halfway, a change made in the console).
+that failed halfway). A change made outside nullplatform still shows as a
+difference against the refreshed instance, and the unlock refuses it.
 
 ### Private IP only
 

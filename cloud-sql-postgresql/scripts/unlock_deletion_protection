@@ -51,8 +51,9 @@ if ! printf '%s\n' "$STATE_ADDRESSES" | grep -qx 'google_sql_database_instance.i
 else
   # The plan uses the instance's own values from the state, not the service
   # attributes: after a create that failed, the attributes still hold the
-  # specification defaults, and any drift (a failed update, a change made in
-  # the console) would otherwise read as a change the check refuses. Only the
+  # specification defaults and would otherwise read as a change the check
+  # refuses. A change made outside nullplatform is not in the state and is
+  # still refused, since the plan refreshes the instance. Only the
   # two guards differ from what is there; names and network come along too,
   # since a delete may arrive with them empty. The steps share one shell, so
   # the destroy that follows plans with these same values.
