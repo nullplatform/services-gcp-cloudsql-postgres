@@ -122,7 +122,7 @@ connectors take, for applications that prefer them.
 | `postgres_url` | `DATABASE_POSTGRES_URL` | secret | `postgresql://<user>:<password>@<private ip>:5432/<db>?sslmode=require`, for drivers that take one URL and no JDBC (psql, Python) |
 | `postgres_url_node` | `DATABASE_POSTGRES_URL_NODE` | secret | `postgres_url` plus `&uselibpqcompat=true`, for Node `pg` 8.15 or later |
 
-`sslmode=require` encrypts the connection without verifying the server certificate, as in libpq and JDBC. Node `pg` 8 reads `require` as `verify-full`, and the instance's certificate cannot be verified against its private IP, so Node apps use `DATABASE_POSTGRES_URL_NODE`: the same URL with `uselibpqcompat=true`, which gives `require` the libpq meaning. It needs `pg` 8.15 or later: older versions ignore the parameter and still fail on the certificate. `postgres_url` stays without it because libpq clients (psql, psycopg) refuse the extra parameter.
+`sslmode=require` encrypts the connection without verifying the server certificate, as in libpq and JDBC. Node `pg` 8 reads `require` as `verify-full`, and the instance's certificate cannot be verified against its private IP, so Node apps use `DATABASE_POSTGRES_URL_NODE`: the same URL with `uselibpqcompat=true`, which gives `require` the libpq meaning. It needs `pg` 8.15 or later (`pg-connection-string` 2.8 or later); with an older parser the parameter has no effect and the connection still fails on the certificate. `postgres_url` stays without it because libpq clients (psql, psycopg) refuse the extra parameter.
 
 Existing links get `postgres_url` and `postgres_url_node` on their next `link-update`, which re-runs the outputs step; the password does not change.
 
