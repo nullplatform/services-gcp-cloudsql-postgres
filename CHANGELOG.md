@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.1.1...v1.2.0) (2026-12-16)
+
+
+### Features
+
+* in-place PostgreSQL major upgrade on update ([4844433](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/48444334231c85b4bb2a6196e89334c69c61b35d))
+* run-ddl-query and run-dml-query actions on Cloud SQL ([c713d1f](https://github.com/nullplatform/services-gcp-cloudsql-postgres/commit/c713d1fae6231569d9cd752a83a0ddc9deea764a))
+
 ## [1.1.1](https://github.com/nullplatform/services-gcp-cloudsql-postgres/compare/v1.1.0...v1.1.1) (2026-12-16)
 
 
