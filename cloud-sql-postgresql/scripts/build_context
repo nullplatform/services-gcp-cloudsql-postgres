@@ -75,8 +75,9 @@ SERVICE_ATTRS=$(echo "$CONTEXT" | jq -c '(.service.attributes // {}) * (.paramet
 # A service delete carries no user input: the platform fills its parameters
 # with the specification's defaults (postgres_version 16, tier db-g1-small,
 # disk 10 GB). Merged over the stored attributes, they would plan a change on
-# an instance that left the defaults, and the unlock step refuses any change
-# but the deletion guards. The delete reads the stored attributes alone.
+# an instance that left the defaults when the destroy runs. The delete reads
+# the stored attributes alone (the unlock step takes the instance's values
+# from the state).
 if [ "${ACTION_SOURCE:-service}" = "service" ] && [ "$(echo "$CONTEXT" | jq -r '.type // ""')" = "delete" ]; then
   SERVICE_ATTRS=$(echo "$CONTEXT" | jq -c '.service.attributes // {}')
 fi

@@ -39,6 +39,11 @@ fi
 if [ "${1:-}" = "show" ]; then
   # TOFU_STUB_FAIL=show-empty: succeeds and prints nothing.
   [ "${TOFU_STUB_FAIL:-}" = "show-empty" ] && exit 0
+  # TOFU_STUB_FAIL=show-plan: only this read fails, not the state read above.
+  if [ "${TOFU_STUB_FAIL:-}" = "show-plan" ]; then
+    echo "stub tofu: simulated plan read failure" >&2
+    exit 3
+  fi
   empty_plan='{"resource_changes":[]}'
   printf '%s' "${TOFU_STUB_PLAN_JSON:-$empty_plan}"
   exit 0

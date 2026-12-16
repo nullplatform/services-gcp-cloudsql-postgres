@@ -342,7 +342,7 @@ reassigned to the administrator before the role is dropped. A deleted
 instance's name stays reserved for up to a week; the service-id suffix keeps
 that from mattering.
 
-### Deletion protection is always on
+### Deletion protection stays on until the delete
 
 Every instance is created with both deletion guards on: Terraform's
 `deletion_protection` and Cloud SQL's own `settings.deletion_protection_enabled`,
@@ -352,9 +352,13 @@ unlock step right before the destroy; that step applies a checked plan and
 refuses it if anything other than the two guards would change.
 
 Instances created by an earlier version get the guards on their next update.
-A delete that finds an instance whose stored attributes do not match the
-state (a create that failed halfway) is refused by the unlock step: fix the
-attributes first, or remove the instance out of band.
+Once the unlock step has applied, the instance stays without the guards until
+the destroy removes it; if the destroy (or the unlock apply itself) fails,
+the action's messages say so, and the next update turns them back on.
+The unlock step plans with the instance's values from the state, so a delete
+also works when the stored attributes do not match the instance (a create
+that failed halfway). A change made outside nullplatform still shows as a
+difference against the refreshed instance, and the unlock refuses it.
 
 ### Private IP only
 
