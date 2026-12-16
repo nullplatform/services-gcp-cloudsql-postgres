@@ -150,8 +150,19 @@ worker pod over TLS on the private IP, like the link workflows.
   touched, so existing services need nothing else.
 - **DDL** connects as the administrator, because `ALTER` and `DROP` need the
   table's owner. The statement checks refuse anything on roles, privileges,
-  functions and procedures, but they are a guardrail, not a permission
+  functions, procedures and rules, but they are a guardrail, not a permission
   boundary.
+
+Limits:
+
+- A SELECT's rows reach the action results as one command-line argument to
+  `np`; a result above about 128 KiB fails. Use `LIMIT`.
+- No statement or lock timeout is set: a DDL that waits for a lock (and the
+  queries queued behind it) waits until it gets it or the action is stopped.
+- Every query runs in one transaction, so statements that cannot run inside
+  one (`CREATE INDEX CONCURRENTLY`, `VACUUM`) fail.
+- The DDL check reads statement keywords only: a `CREATE TABLE ... AS` whose
+  `WITH` changes rows runs that change as the administrator.
 
 Gate both with an approval: they are `service:action:create` approvals whose
 action slug is `run-ddl-query` or `run-dml-query`.
