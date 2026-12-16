@@ -390,12 +390,24 @@ upd() { ctx create.json ".type = \"update\" | .service.attributes = $1 | .parame
 UP_OUT=$(run_bc "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"17"}')")
 assert_eq "17" "$(get "$UP_OUT" TOFU_VARIABLES | jq -r '.postgres_version')" "16 -> 17 is passed to tofu"
 expect_ok "an update that keeps 16 passes" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"16"}')"
+: > "$TMP/np.log"
 expect_reject "16 -> 15 is refused before tofu" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"15"}')"
 assert_contains "$(cat "$TMP/bc.out")" "cannot go down from 16 to 15" "error names both versions"
+assert_contains "$(grep 'service action update --messages' "$TMP/np.log" | tail -1)" '"level":"error","message":"postgres_version cannot go down from 16 to 15. A major version upgrade is irreversible."' "the refusal reaches the action's messages"
 
 echo "== a version upgrade runs on its own update =="
+: > "$TMP/np.log"
 expect_reject "version + tier in one update is refused" "$TMP/values.yaml" "$(upd "$STORED" '{"postgres_version":"17","tier":"db-f1-micro"}')"
 assert_contains "$(cat "$TMP/bc.out")" "together with: tier" "error names the other attribute"
+assert_contains "$(grep 'service action update --messages' "$TMP/np.log" | tail -1)" "together with: tier." "that refusal reaches the action's messages too"
+
+echo "== every parameter refusal reaches the messages of the action that ran =="
+: > "$TMP/np.log"
+expect_reject "an invalid tier is refused" "$TMP/values.yaml" "$(upd "$STORED" '{"tier":"db-n1-huge"}')"
+assert_contains "$(grep 'service action update --messages' "$TMP/np.log")" "invalid tier 'db-n1-huge'" "a one-line refusal reaches the messages"
+: > "$TMP/np.log"
+expect_reject "a link action on a service with an invalid stored tier is refused" "$TMP/values.yaml" "$(ctx link.json '.service.attributes.tier = "db-n1-huge"')"
+assert_eq "1 0" "$(grep -c 'link action update --messages' "$TMP/np.log") $(grep -c 'service action update' "$TMP/np.log" || true)" "on a link action the message goes to the link action"
 expect_ok "tier alone, same version, passes" "$TMP/values.yaml" "$(upd "$STORED" '{"tier":"db-f1-micro"}')"
 
 echo "== no stored version on update leaves a WARN =="
