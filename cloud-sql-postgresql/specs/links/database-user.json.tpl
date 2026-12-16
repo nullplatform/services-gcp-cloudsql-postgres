@@ -51,6 +51,36 @@
           "editableOn": [],
           "description": "jdbc:postgresql://<host>:<port>/<database>?sslmode=require, without credentials (auto-populated, delivered as DATABASE_URL)",
           "order": 4
+        },
+        "postgres_url": {
+          "type": "string",
+          "title": "PostgreSQL URL",
+          "export": {
+            "type": "environment_variable",
+            "target": "DATABASE_POSTGRES_URL",
+            "secret": true
+          },
+          "visibleOn": [
+            "read"
+          ],
+          "editableOn": [],
+          "description": "postgresql://<user>:<password>@<host>:<port>/<database>?sslmode=require, for drivers that do not take JDBC (auto-populated, delivered as the secret env var DATABASE_POSTGRES_URL)",
+          "order": 5
+        },
+        "postgres_url_node": {
+          "type": "string",
+          "title": "PostgreSQL URL for Node",
+          "export": {
+            "type": "environment_variable",
+            "target": "DATABASE_POSTGRES_URL_NODE",
+            "secret": true
+          },
+          "visibleOn": [
+            "read"
+          ],
+          "editableOn": [],
+          "description": "The PostgreSQL URL for Node's pg (8.15 or later), which needs uselibpqcompat=true to read sslmode=require as other clients do (auto-populated, delivered as the secret env var DATABASE_POSTGRES_URL_NODE)",
+          "order": 6
         }
       }
     },

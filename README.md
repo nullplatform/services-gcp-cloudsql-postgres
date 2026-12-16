@@ -60,7 +60,7 @@ Exposed in the nullplatform UI when creating/updating the service:
 | Parameter | Type | Default | Allowed Values | Editable After Create |
 |---|---|---|---|---|
 | `database_name` | string | — (required) | `^[a-z][a-z0-9_]{0,62}$` | No |
-| `postgres_version` | string | `16` | `15`, `16`, `17` | No |
+| `postgres_version` | string | `16` | `15`, `16`, `17` | Up only, in its own update |
 | `tier` | string | `db-g1-small` | `db-f1-micro`, `db-g1-small`, `db-custom-1-3840`, `db-custom-2-7680`, `db-custom-4-16384` | Yes |
 | `disk_size_gb` | number | `10` | 10–1024 | Yes (grow only) |
 | `backup_retention_days` | number | `7` | 1–365 daily backups | Yes |
@@ -119,6 +119,12 @@ connectors take, for applications that prefer them.
 | `username` | `DATABASE_USER` | plain | The link's role, `u_<app>_<link id prefix>` |
 | `password` | `DATABASE_PASSWORD` | secret | Its password, 32 alphanumerics |
 | `jdbc_url` | `DATABASE_URL` | plain | `jdbc:postgresql://<private ip>:5432/<db>?sslmode=require`, no credentials |
+| `postgres_url` | `DATABASE_POSTGRES_URL` | secret | `postgresql://<user>:<password>@<private ip>:5432/<db>?sslmode=require`, for drivers that take one URL and no JDBC (psql, Python) |
+| `postgres_url_node` | `DATABASE_POSTGRES_URL_NODE` | secret | `postgres_url` plus `&uselibpqcompat=true`, for Node `pg` 8.15 or later |
+
+`sslmode=require` encrypts the connection without verifying the server certificate, as in libpq and JDBC. Node `pg` 8 reads `require` as `verify-full`, and the instance's certificate cannot be verified against its private IP, so Node apps use `DATABASE_POSTGRES_URL_NODE`: the same URL with `uselibpqcompat=true`, which gives `require` the libpq meaning. It needs `pg` 8.15 or later (`pg-connection-string` 2.8 or later); with an older parser the parameter has no effect and the connection still fails on the certificate. `postgres_url` stays without it because libpq clients (psql, psycopg) refuse the extra parameter.
+
+Existing links get `postgres_url` and `postgres_url_node` on their next `link-update`, which re-runs the outputs step; the password does not change.
 
 The link uses `export.target` to fix these names instead of the
 `{LINK}_...` convention, so an application reads them with no mapping. The
@@ -130,12 +136,42 @@ links to two instances would both try to export `DATABASE_URL`.
 | Workflow | Trigger | What It Does |
 |---|---|---|
 | `create` | Service created | Creates the instance, the database and the administrator user |
-| `update` | Service updated | Re-applies tier, disk size, backup retention and HA |
-| `delete` | Service deleted | **Destroys the instance**, its database, its backups and all data |
+| `update` | Service updated | Raises the PostgreSQL major version (in place, in its own update, never down), or re-applies tier, disk size, backup retention and HA. Applies a checked plan: refuses any plan that destroys the instance or its database |
+| `delete` | Service deleted | Turns the deletion guards off (checked plan), then **destroys the instance**, its database, its backups and all data |
 | `link` | Application linked | Creates the role with its grants |
 | `link-update` | Link updated | Reapplies the grants after an `access_level` change; password unchanged |
 | `unlink` | Application unlinked | **Drops the role**; its objects are reassigned to the administrator, data is kept |
 | `read` | Read action | Reports current attributes; touches nothing in GCP |
+| `run-ddl-query` | Custom action | Runs a DDL statement (CREATE, ALTER, DROP, TRUNCATE) as the administrator |
+| `run-dml-query` | Custom action | Runs a DML statement (SELECT, INSERT, UPDATE, DELETE) as the query role `u_query_dml`; a SELECT returns its rows as JSON. Several statements run in one transaction: if one fails, none is applied |
+
+The two query actions check the statement type first and run `psql` from the
+worker pod over TLS on the private IP, like the link workflows.
+
+- **DML** connects as `u_query_dml`, a role with the grants of a `read-write`
+  link (rows of every table in `public`, no schema changes, none of the
+  administrator's privileges). The `permissions/` module creates it on the
+  first DML action of a service and refreshes its grants on every later one,
+  in its own state (`<service>/query-roles/dml`); the deployment state is not
+  touched, so existing services need nothing else.
+- **DDL** connects as the administrator, because `ALTER` and `DROP` need the
+  table's owner. The statement checks refuse anything on roles, privileges,
+  functions, procedures and rules, but they are a guardrail, not a permission
+  boundary.
+
+Limits:
+
+- A SELECT's rows reach the action results as one command-line argument to
+  `np`; a result above about 128 KiB fails. Use `LIMIT`.
+- No statement or lock timeout is set: a DDL that waits for a lock (and the
+  queries queued behind it) waits until it gets it or the action is stopped.
+- Every query runs in one transaction, so statements that cannot run inside
+  one (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`) fail.
+- The DDL check reads statement keywords only: a `CREATE TABLE ... AS` whose
+  `WITH` changes rows runs that change as the administrator.
+
+Gate both with an approval: they are `service:action:create` approvals whose
+action slug is `run-ddl-query` or `run-dml-query`.
 
 ## Requirements
 
@@ -186,9 +222,10 @@ Access is left to the network layer that owns the VPC.
   Dockerfile's `TOFU_VERSION`. `do_tofu` keeps a download fallback for agents
   without it, but the packaged deployment never uses it.
 - `bash`, `jq`, `np` and `curl` ship in the `worker-bridge` base image.
-- **No `gcloud`, no `psql`**: the google provider uses Application Default
-  Credentials, and roles and grants are managed by the `cyrilgdn/postgresql`
+- **`psql`** (Alpine `postgresql-client`), baked into the image for the two
+  query actions. Roles and grants still go through the `cyrilgdn/postgresql`
   Terraform provider over TLS.
+- **No `gcloud`**: the google provider uses Application Default Credentials.
 
 ## Configuration
 
@@ -304,6 +341,24 @@ instance. Unlink, by contrast, keeps the data: the role's objects are
 reassigned to the administrator before the role is dropped. A deleted
 instance's name stays reserved for up to a week; the service-id suffix keeps
 that from mattering.
+
+### Deletion protection stays on until the delete
+
+Every instance is created with both deletion guards on: Terraform's
+`deletion_protection` and Cloud SQL's own `settings.deletion_protection_enabled`,
+which refuses a delete from the console, `gcloud`, the API or any other IaC.
+Create and update keep them on. Only the `delete` action turns them off, in an
+unlock step right before the destroy; that step applies a checked plan and
+refuses it if anything other than the two guards would change.
+
+Instances created by an earlier version get the guards on their next update.
+Once the unlock step has applied, the instance stays without the guards until
+the destroy removes it; if the destroy (or the unlock apply itself) fails,
+the action's messages say so, and the next update turns them back on.
+The unlock step plans with the instance's values from the state, so a delete
+also works when the stored attributes do not match the instance (a create
+that failed halfway). A change made outside nullplatform still shows as a
+difference against the refreshed instance, and the unlock refuses it.
 
 ### Private IP only
 

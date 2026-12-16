@@ -3,6 +3,52 @@
 set -euo pipefail
 printf '%s\n' "tofu $*" >> "${TOFU_STUB_LOG:?TOFU_STUB_LOG must be set}"
 
+# plan -out=<file>: writes the plan file, as tofu does, so a test can check it
+# is removed. TOFU_STUB_FAIL=<subcommand> makes that subcommand fail.
+if [ -n "${TOFU_STUB_FAIL:-}" ] && [ "${1:-}" = "$TOFU_STUB_FAIL" ]; then
+  echo "stub tofu: simulated '$1' failure" >&2
+  exit 3
+fi
+if [ "${1:-}" = "plan" ]; then
+  for arg in "$@"; do
+    case "$arg" in -out=*) printf 'plan with secrets\n' > "${arg#-out=}" ;; esac
+  done
+  exit 0
+fi
+
+# show -json <planfile>: the plan do_tofu checks before applying. Defaults to
+# a plan with no changes; TOFU_STUB_PLAN_JSON overrides it.
+# state list: the addresses in TOFU_STUB_STATE_LIST (newline separated).
+if [ "${1:-}" = "state" ]; then
+  printf '%s' "${TOFU_STUB_STATE_LIST:-}"
+  exit 0
+fi
+
+# show -json with no plan file: the current state, from TOFU_STUB_STATE_JSON
+# (TOFU_STUB_FAIL=show-state makes only this read fail).
+if [ "${1:-}" = "show" ] && [ "$#" -eq 2 ]; then
+  if [ "${TOFU_STUB_FAIL:-}" = "show-state" ]; then
+    echo "stub tofu: simulated state read failure" >&2
+    exit 3
+  fi
+  empty_state='{"values":{"root_module":{"resources":[]}}}'
+  printf '%s' "${TOFU_STUB_STATE_JSON:-$empty_state}"
+  exit 0
+fi
+
+if [ "${1:-}" = "show" ]; then
+  # TOFU_STUB_FAIL=show-empty: succeeds and prints nothing.
+  [ "${TOFU_STUB_FAIL:-}" = "show-empty" ] && exit 0
+  # TOFU_STUB_FAIL=show-plan: only this read fails, not the state read above.
+  if [ "${TOFU_STUB_FAIL:-}" = "show-plan" ]; then
+    echo "stub tofu: simulated plan read failure" >&2
+    exit 3
+  fi
+  empty_plan='{"resource_changes":[]}'
+  printf '%s' "${TOFU_STUB_PLAN_JSON:-$empty_plan}"
+  exit 0
+fi
+
 if [ "${1:-}" = "output" ]; then
   if [ "${TOFU_STUB_FAIL_OUTPUT:-}" = "true" ]; then
     echo "stub tofu: simulated 'tofu output' failure (state locked, backend error, etc.)" >&2

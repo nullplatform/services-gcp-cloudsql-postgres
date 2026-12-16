@@ -1,0 +1,137 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# unlock_deletion_protection — First step of the delete action: turns both
+# deletion guards off (Terraform's deletion_protection and Cloud SQL's
+# settings.deletion_protection_enabled) so the destroy that follows can run.
+#
+# The guards are read from the state on destroy, so they have to be applied
+# off first; a destroy alone would fail. The plan uses the instance's own
+# values from the state, and the apply is checked before it runs: the plan may
+# only flip those two fields on the instance. Anything else (a replacement, a
+# change the state values do not cover) is refused, so this step can never
+# change or replace the instance.
+#
+# No instance in the state (the create never got that far): nothing to
+# unlock, the destroy step handles the rest.
+#
+# Expected environment (from build_context, delete action):
+#   OUTPUT_DIR, TOFU_MODULE_DIR, TOFU_VARIABLES (deletion_protection = false)
+# ---------------------------------------------------------------------------
+
+: "${OUTPUT_DIR:?OUTPUT_DIR is required}"
+: "${TOFU_MODULE_DIR:?TOFU_MODULE_DIR is required}"
+: "${TOFU_VARIABLES:?TOFU_VARIABLES is required}"
+
+# guards_notice <level> <text> — writes the text to the log and to the
+# action's messages, where the person who ran the delete sees it. A failure to
+# send it does not stop the step.
+guards_notice() {
+  if [ "$1" = "error" ]; then echo "ERROR: $2" >&2; else echo "$2"; fi
+  np service action update --messages "$(jq -nc --arg l "$1" --arg m "$2" '[{level: $l, message: $m}]')" >/dev/null \
+    || echo "WARN: could not add that to the action's messages" >&2
+}
+
+if [ "$(printf '%s' "$TOFU_VARIABLES" | jq -r '.deletion_protection')" != "false" ]; then
+  echo "ERROR: unlock runs only with deletion_protection = false (the delete action)" >&2
+  exit 1
+fi
+
+# The workflow sources each step into one shell, in the middle of an && chain:
+# set -e does not apply here, so every command that can fail stops the step on
+# its own, and the step never exits on success (an exit would end the
+# workflow before the destroy, while the action still succeeds).
+cd "$OUTPUT_DIR" || exit 1
+cp -r "$TOFU_MODULE_DIR"/* . || exit 1
+printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json || exit 1
+
+if [ ! -f backend.hcl ]; then
+  echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}; build context must run first." >&2
+  exit 1
+fi
+tofu init -input=false -backend-config=backend.hcl || exit 1
+
+# The state is read into a variable first: a failed read stops the step, and
+# grep -q never closes a pipe that tofu is still writing to.
+STATE_ADDRESSES=$(tofu state list) || { echo "ERROR: could not read the state; nothing was unlocked." >&2; exit 1; }
+if ! printf '%s\n' "$STATE_ADDRESSES" | grep -qx 'google_sql_database_instance.instance'; then
+  echo "No instance in the state: nothing to unlock."
+else
+  # The plan uses the instance's own values from the state, not the service
+  # attributes: after a create that failed, the attributes still hold the
+  # specification defaults and would otherwise read as a change the check
+  # refuses. A change made outside nullplatform is not in the state and is
+  # still refused, since the plan refreshes the instance. Only the
+  # two guards differ from what is there; names and network come along too,
+  # since a delete may arrive with them empty. The steps share one shell, so
+  # the destroy that follows plans with these same values.
+  STATE_JSON=$(tofu show -json) || { echo "ERROR: could not read the state; nothing was unlocked." >&2; exit 1; }
+  TOFU_VARIABLES=$(printf '%s' "$STATE_JSON" | jq -ec --argjson vars "$TOFU_VARIABLES" '
+    [.values.root_module.resources[]? | select(.address == "google_sql_database_instance.instance")][0].values
+    | select(. != null)
+    | {
+        instance_name:         .name,
+        project_id:            .project,
+        region:                .region,
+        network:               .settings[0].ip_configuration[0].private_network,
+        postgres_version:      (.database_version // "" | sub("^POSTGRES_"; "")),
+        tier:                  .settings[0].tier,
+        disk_size_gb:          .settings[0].disk_size,
+        high_availability:     (.settings[0].availability_type == "REGIONAL"),
+        backup_retention_days: .settings[0].backup_configuration[0].backup_retention_settings[0].retained_backups,
+        labels:                (.settings[0].user_labels // {} | del(.["managed-by"], .["service-id"]))
+      }
+    | with_entries(select(.value != null and .value != ""))
+    | $vars + .') || { echo "ERROR: the state has no readable instance; nothing was unlocked." >&2; exit 1; }
+  # The state holds the administrator password: keep it no longer than needed.
+  unset STATE_JSON
+  printf '%s' "$TOFU_VARIABLES" > terraform.tfvars.json || exit 1
+
+  # The saved plan holds every value in clear text: it is removed by its
+  # absolute path right after it is used, and on every way out.
+  UNLOCK_PLAN="$PWD/unlock.tfplan"
+  trap 'rm -f "$UNLOCK_PLAN"' EXIT
+  # The plan targets the instance alone: after a create that stopped halfway,
+  # the database or the admin user may still be missing, and the destroy that
+  # follows removes whatever exists, so they are never created here.
+  tofu plan -input=false -target=google_sql_database_instance.instance -out=unlock.tfplan -var-file=terraform.tfvars.json || { rm -f "$UNLOCK_PLAN"; exit 1; }
+
+  # Allowed: no-op/read anywhere, and an in-place update of the instance that
+  # is the same before and after once the two guards are left out. Values the
+  # plan does not know yet (after_unknown) are left out of both sides; a field
+  # that disappears or a list that gets shorter is a difference. jq -e fails
+  # on an empty plan too.
+  OFFENDING=$(tofu show -json unlock.tfplan | jq -er '
+    def strip: del(.deletion_protection) | (.settings[0]?.deletion_protection_enabled) |= null;
+    [.resource_changes[]?
+      | select((.change.actions | sort) as $a | ($a != ["no-op"] and $a != ["read"]))
+      | select(
+          (.address == "google_sql_database_instance.instance" and .change.actions == ["update"]
+            and ([(.change.after_unknown // {}) | paths(. == true)] as $unknown
+                 | ((.change.before | strip | delpaths($unknown)) == (.change.after | strip | delpaths($unknown)))))
+          | not)
+      | .address + " " + (.change.actions | join("/"))]
+    | join(", ")') || { echo "ERROR: could not check the unlock plan; nothing was applied." >&2; rm -f "$UNLOCK_PLAN"; exit 1; }
+
+  if [ -n "$OFFENDING" ]; then
+    echo "ERROR: refusing to unlock: the plan would also change ${OFFENDING}." >&2
+    echo "       Only the deletion guards may change before a delete; fix the drift with an update first." >&2
+    rm -f "$UNLOCK_PLAN"
+    exit 1
+  fi
+
+  echo "Turning deletion protection off before the destroy"
+  rc=0
+  tofu apply -auto-approve -input=false unlock.tfplan || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$UNLOCK_PLAN"
+    # The apply may have written the change before it failed.
+    guards_notice error "The delete stopped while turning deletion protection off; the instance may be left without it. The next update on the service turns it back on."
+    exit "$rc"
+  fi
+  rm -f "$UNLOCK_PLAN"
+  # From here the instance has no guard until the destroy removes it; if the
+  # destroy fails, the action's messages say how to get the guards back.
+  guards_notice info "Deletion protection is now off on this instance. If the delete does not finish, the next update on the service turns it back on."
+fi

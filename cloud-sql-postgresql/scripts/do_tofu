@@ -12,9 +12,16 @@ set -euo pipefail
 #   TOFU_MODULE_DIR     — module to run (deployment/ or permissions/)
 #   OUTPUT_DIR/backend.hcl — backend settings, written as a FILE (not flags)
 #   TOFU_VARIABLES      — a JSON object written to terraform.tfvars.json
+#   TOFU_PROTECTED_TYPES — optional JSON array of resource types an apply must
+#                         never destroy (build_context sets it for service
+#                         actions only)
 #
 # Set by the workflow YAML configuration block:
 #   TOFU_ACTION         — "apply" (default) or "destroy"
+#
+# With TOFU_PROTECTED_TYPES set, "apply" runs as plan + check + apply of that
+# plan, and refuses any plan that destroys one of those types (see the end of
+# this script). Without it, apply runs directly.
 # ---------------------------------------------------------------------------
 
 TOFU_ACTION="${TOFU_ACTION:-apply}"
@@ -106,12 +113,14 @@ fi
 echo "Action: ${TOFU_ACTION}"
 echo "Module: ${TOFU_MODULE_DIR}"
 
-cd "$OUTPUT_DIR"
+# Sourced in the middle of an && chain, set -e does not apply here: every
+# command that can fail stops the step on its own.
+cd "$OUTPUT_DIR" || exit 1
 
 # Copy the module in rather than running "tofu -chdir" against the shared
 # module directory: two concurrent actions would otherwise race on .terraform/
 # and on each other's generated files.
-cp -r "$TOFU_MODULE_DIR"/* .
+cp -r "$TOFU_MODULE_DIR"/* . || exit 1
 
 # Values arrive as a JSON object, never as -var= flags: nothing is word-split
 # as argv, so no user-supplied value can smuggle an extra flag into tofu.
@@ -123,7 +132,7 @@ TFVARS_JSON="${TOFU_VARIABLES:-}"
 if [ -z "$TFVARS_JSON" ]; then
   TFVARS_JSON='{}'
 fi
-printf '%s' "$TFVARS_JSON" > terraform.tfvars.json
+printf '%s' "$TFVARS_JSON" > terraform.tfvars.json || exit 1
 
 # backend.hcl is written into OUTPUT_DIR by build_context /
 # build_permissions_context, and the flag is built HERE rather than carried in
@@ -132,12 +141,53 @@ printf '%s' "$TFVARS_JSON" > terraform.tfvars.json
 # positional argument.
 echo "Running: tofu init"
 if [ -f backend.hcl ]; then
-  tofu init -input=false -backend-config=backend.hcl
+  tofu init -input=false -backend-config=backend.hcl || exit 1
 else
   echo "ERROR: backend.hcl not found in ${OUTPUT_DIR}." >&2
   echo "       The build-context step must write it before this step runs." >&2
   exit 1
 fi
 
-echo "Running: tofu ${TOFU_ACTION}"
-tofu "$TOFU_ACTION" -auto-approve -var-file=terraform.tfvars.json
+# The workflow sources each step into one shell, so this script never exits
+# on success: an exit here would end the workflow and skip the steps after it
+# (write link outputs, write service outputs) while the action still succeeds.
+if [ "$TOFU_ACTION" != "apply" ] || [ -z "${TOFU_PROTECTED_TYPES:-}" ]; then
+  echo "Running: tofu ${TOFU_ACTION}"
+  tofu "$TOFU_ACTION" -auto-approve -var-file=terraform.tfvars.json || exit $?
+else
+
+  # An apply never destroys the instance or its database. A change that cannot
+  # happen in place (a renamed instance, a moved network, a lower
+  # postgres_version if the API ever accepted it) would otherwise replace them
+  # without anyone asking. The plan is the one place that shows it for certain,
+  # so apply exactly the plan that was checked. The saved plan holds every value
+  # in clear text, the admin password included: it never outlives this script.
+  # Sourced into the workflow's shell, an EXIT trap fires only when the whole
+  # workflow ends, from whatever directory it is in: the plan is removed by its
+  # absolute path, and right after it is used.
+  PLAN_FILE="$PWD/tfplan"
+  trap 'rm -f "$PLAN_FILE"' EXIT
+
+  # jq -e fails on an empty plan as well, so a show that prints nothing never
+  # passes the check.
+  echo "Running: tofu plan"
+  tofu plan -input=false -out=tfplan -var-file=terraform.tfvars.json || { rm -f "$PLAN_FILE"; exit 1; }
+
+  DESTROYED=$(tofu show -json tfplan | jq -er --argjson types "$TOFU_PROTECTED_TYPES" '
+    [.resource_changes[]?
+      | select(.type as $t | $types | index($t))
+      | select(.change.actions | index("delete"))
+      | .address]
+    | join(", ")') || { echo "ERROR: could not check the plan; nothing was applied." >&2; rm -f "$PLAN_FILE"; exit 1; }
+
+  if [ -n "$DESTROYED" ]; then
+    echo "ERROR: refusing to apply: the plan destroys ${DESTROYED}." >&2
+    echo "       Most likely an attribute that cannot change in place." >&2
+    rm -f "$PLAN_FILE"
+    exit 1
+  fi
+
+  echo "Running: tofu apply"
+  tofu apply -auto-approve -input=false tfplan || { rc=$?; rm -f "$PLAN_FILE"; exit "$rc"; }
+  rm -f "$PLAN_FILE"
+fi

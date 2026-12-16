@@ -14,7 +14,7 @@ echo "== the module takes typed variables, not a context blob =="
 assert_eq "absent" "$(has 'variable "context"' "$(cat "$MODULE/variables.tf")")" "no var.context"
 assert_eq "absent" "$(grep -q 'jsondecode' "$MODULE"/*.tf && echo present || echo absent)" "no jsondecode of a notification"
 VARS=$(grep -o '^variable "[a-z_]*"' "$MODULE/variables.tf" | cut -d'"' -f2 | sort | tr '\n' ' ' | sed 's/ $//')
-assert_eq "backup_retention_days database_name disk_size_gb high_availability instance_name labels network postgres_version project_id region service_id tier" \
+assert_eq "backup_retention_days database_name deletion_protection disk_size_gb high_availability instance_name labels network postgres_version project_id region service_id tier" \
   "$VARS" "exactly the variables build_context emits"
 
 echo "== every variable with a format is validated, mirroring build_context =="
@@ -77,9 +77,10 @@ assert_eq "present" "$(has 'name     = var.database_name' "$MAIN")" "database na
 echo "== the name is never recomputed inside the module =="
 assert_eq "present" "$(has 'name             = var.instance_name' "$MAIN")" "instance name comes straight from the variable"
 
-echo "== the delete action is not blocked by Terraform-level guards =="
-assert_eq "present" "$(has 'deletion_protection = false' "$MAIN")" "deletion_protection off"
-assert_eq "present" "$(has 'deletion_protection_enabled = false' "$MAIN")" "API-level deletion protection off"
+echo "== both deletion guards follow one variable (on by default) =="
+assert_eq "present" "$(has 'deletion_protection = var.deletion_protection' "$MAIN")" "Terraform-level guard from the variable"
+assert_eq "present" "$(has 'deletion_protection_enabled = var.deletion_protection' "$MAIN")" "Cloud SQL-level guard from the variable"
+assert_eq "true" "$(awk '/variable "deletion_protection"/,/^}/' "$MODULE/variables.tf" | grep -E '^\s*default' | awk '{print $3}')" "on unless the delete action says otherwise"
 
 echo "== outputs the write_service_outputs step and the permissions module depend on =="
 OUTS=$(grep -o '^output "[a-z_]*"' "$MODULE/outputs.tf" | cut -d'"' -f2 | sort | tr '\n' ' ' | sed 's/ $//')

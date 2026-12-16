@@ -14,6 +14,18 @@ output "jdbc_url" {
   value       = local.jdbc_url
 }
 
+output "postgres_url" {
+  description = "postgresql:// URL of the database with the link's credentials, TLS required"
+  value       = local.postgres_url
+  sensitive   = true
+}
+
+output "postgres_url_node" {
+  description = "postgres_url for Node's pg (8.15 or later), with sslmode=require read as in libpq"
+  value       = local.postgres_url_node
+  sensitive   = true
+}
+
 # Emitted for debugging only. The service spec already exports hostname, port
 # and database_name, so write_link_outputs must not patch them onto the link.
 output "hostname" {
