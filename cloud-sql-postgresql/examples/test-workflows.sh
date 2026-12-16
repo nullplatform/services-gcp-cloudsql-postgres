@@ -66,6 +66,9 @@ assert_eq "destroy" "$(tofu_action_of delete)" "delete uses TOFU_ACTION=destroy"
 
 echo "== link builds the permissions context before applying =="
 assert_eq "build context|build permissions context|tofu|write link outputs" "$(steps_of link)" "link step order"
+assert_eq "build context|validate query type|run query|emit result" "$(steps_of run-ddl-query)" "run-ddl-query step order"
+assert_eq "build context|validate query type|build query role context|tofu|run query|emit result" "$(steps_of run-dml-query)" "run-dml-query: the query is checked before the role is applied"
+assert_eq "apply" "$(tofu_action_of run-dml-query)" "run-dml-query applies the query role, never destroys"
 assert_eq "apply" "$(tofu_action_of link)" "link applies"
 
 echo "== there is no credential step: identity comes from Workload Identity / ADC =="
@@ -134,6 +137,17 @@ echo "== the permissions step overrides everything do_tofu reads =="
 PERM_OUTS=$(outputs_of link "build permissions context")
 for v in OUTPUT_DIR TOFU_MODULE_DIR TOFU_INIT_VARIABLES TOFU_VARIABLES NP_SKIP_TOFU; do
   assert_contains " $PERM_OUTS " " $v " "build permissions context declares $v"
+done
+
+echo "== every step that reads QUERY_TYPE gets it from its own configuration =="
+# A step's configuration does not reach the next steps, and run_query refuses
+# a missing type: each query step names the type of its workflow.
+for pair in run-ddl-query:ddl run-dml-query:dml; do
+  w=${pair%%:*}; want=${pair##*:}
+  for script in validate_query_type run_query emit_query_result; do
+    got=$(wf "$w" "[.steps[] | select(.file | endswith(\"/$script\"))][0].configuration.QUERY_TYPE // \"missing\"")
+    assert_eq "$want" "$got" "$w: $script gets QUERY_TYPE=$want"
+  done
 done
 
 finish_tests

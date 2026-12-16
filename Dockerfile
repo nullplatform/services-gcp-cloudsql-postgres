@@ -33,6 +33,10 @@ RUN set -eu; \
     rm -f /tmp/tofu.tar.gz; \
     tofu version
 
+# psql for the run-ddl-query and run-dml-query actions, which connect from this
+# pod to the instance's private IP (the bridge base ships no PostgreSQL client).
+RUN apk add --no-cache postgresql-client && psql --version
+
 # --chown: np chmods the action script in place, so the tree must belong to the runtime uid.
 COPY --chown=10001:10001 . /app/pkg
 ENV NP_PACKAGE_NAME=gcp-cloud-sql-postgresql \

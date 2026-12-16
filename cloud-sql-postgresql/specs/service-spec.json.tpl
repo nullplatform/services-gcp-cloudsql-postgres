@@ -5,6 +5,7 @@
   "unique": false,
   "assignable_to": "any",
   "use_default_actions": true,
+  "available_actions": ["run-ddl-query", "run-dml-query"],
   "available_links": ["database-user"],
   "selectors": {
     "category": "Database",
