@@ -7,10 +7,11 @@ set -euo pipefail
 # settings.deletion_protection_enabled) so the destroy that follows can run.
 #
 # The guards are read from the state on destroy, so they have to be applied
-# off first; a destroy alone would fail. The apply is checked before it runs:
-# the plan may only flip those two fields on the instance. Anything else (a
-# placeholder region on an instance whose create never finished, a drifted
-# tier) is refused, so this step can never change or replace the instance.
+# off first; a destroy alone would fail. The plan uses the instance's own
+# values from the state, and the apply is checked before it runs: the plan may
+# only flip those two fields on the instance. Anything else (a replacement, a
+# change the state values do not cover) is refused, so this step can never
+# change or replace the instance.
 #
 # No instance in the state (the create never got that far): nothing to
 # unlock, the destroy step handles the rest.

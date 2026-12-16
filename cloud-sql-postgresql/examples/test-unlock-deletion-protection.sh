@@ -127,7 +127,7 @@ went_on() {
 UNLOCK_PLAN_JSON="TOFU_STUB_PLAN_JSON=$(change '["update"]' "$LOCKED" "$UNLOCKED")"
 assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock "$UNLOCK_PLAN_JSON")" "after an unlock the destroy runs, with the saved plan already removed"
 assert_eq "$(printf 'destroy-ran\nrc=0')" "$(sourced_unlock TOFU_STUB_STATE_LIST=)" "with no instance in the state the destroy still runs"
-for failing in init state plan show show-empty apply; do
+for failing in init state plan show show-state show-plan show-empty apply; do
   out=$(sourced_unlock "$UNLOCK_PLAN_JSON" "TOFU_STUB_FAIL=$failing")
   assert_eq "no" "$(went_on "$out")" "a failed tofu $failing stops the delete with an error"
   assert_eq "absent" "$([ -e "$TMP/out/unlock.tfplan" ] && echo present || echo absent)" "a failed tofu $failing leaves no plan behind"
