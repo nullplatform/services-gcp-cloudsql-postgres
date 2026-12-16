@@ -141,7 +141,7 @@ assert_eq "boolean" "$(tv '.high_availability | type')" "high_availability typed
 assert_eq "object" "$(tv '.labels | type')" "labels typed as object"
 
 echo "== tfvars keys are exactly the module's variables =="
-EXPECTED_KEYS="backup_retention_days database_name disk_size_gb high_availability instance_name labels network postgres_version project_id region service_id tier"
+EXPECTED_KEYS="backup_retention_days database_name deletion_protection disk_size_gb high_availability instance_name labels network postgres_version project_id region service_id tier"
 assert_eq "$EXPECTED_KEYS" "$(tv 'keys | join(" ")')" "no extra or missing tfvars keys"
 MODULE_VARS=$(grep -o '^variable "[a-z_]*"' "$SERVICE_PATH/deployment/variables.tf" | cut -d'"' -f2 | sort | tr '\n' ' ' | sed 's/ $//')
 assert_eq "$MODULE_VARS" "$(tv 'keys | sort | join(" ")')" "tfvars keys match deployment/variables.tf"
@@ -320,6 +320,12 @@ assert_eq "" "$(get "$NO_RN_DEL" NETWORK)" "no network on delete stays empty, no
 expect_ok "read needs neither region nor network" "$NO_RN" "$(ctx create.json '.type = "custom" | .slug = "read"')"
 expect_ok "a link action needs neither region nor network" "$NO_RN" "$(ctx link.json)"
 
+echo "== a service delete ignores the default parameters the platform fills in =="
+UPGRADED='{"database_name":"orders","instance_name":"orders-db-9f8e7d6c","postgres_version":"17","tier":"db-custom-2-7680","disk_size_gb":50,"backup_retention_days":14,"high_availability":true}'
+DEFAULTS='{"postgres_version":"16","tier":"db-g1-small","disk_size_gb":10,"backup_retention_days":7,"high_availability":false}'
+DEL_DEF=$(run_bc "$TMP/values.yaml" "$(ctx create.json ".type = \"delete\" | .service.attributes = $UPGRADED | .parameters = $DEFAULTS")")
+assert_eq '"17"|"db-custom-2-7680"|50|14|true' "$(get "$DEL_DEF" TOFU_VARIABLES | jq -r '[.postgres_version, .tier, .disk_size_gb, .backup_retention_days, .high_availability] | map(tojson) | join("|")')" "delete keeps the stored version, tier, disk, backups and HA"
+
 echo "== delete after a failed create: placeholders keep tofu destroy past the variable validations =="
 # The create failed before writing any attribute, and no placement is set:
 # tofu destroy evaluates every validation, and "" fails database_name, region
@@ -407,6 +413,15 @@ expect_ok "tier alone, same version, passes" "$TMP/values.yaml" "$(upd "$STORED"
 echo "== no stored version on update leaves a WARN =="
 run_bc "$TMP/values.yaml" "$(upd '{"database_name":"orders"}' '{"postgres_version":"17"}')" >/dev/null || true
 assert_contains "$(cat "$TMP/bc.out")" "WARN: no numeric postgres_version stored" "the skipped check is logged"
+
+echo "== deletion protection: on for create and update, off only for delete =="
+assert_eq "true" "$(get "$UP_OUT" TOFU_VARIABLES | jq -r '.deletion_protection')" "update keeps the guards on"
+CREATE_OUT=$(run_bc "$TMP/values.yaml" "$(ctx create.json)")
+assert_eq "true" "$(get "$CREATE_OUT" TOFU_VARIABLES | jq -r '.deletion_protection')" "create turns the guards on"
+DEL_OUT=$(run_bc "$TMP/values.yaml" "$(upd "$STORED" '{}' | jq -c '.type = "delete"')")
+assert_eq "false" "$(get "$DEL_OUT" TOFU_VARIABLES | jq -r '.deletion_protection')" "delete turns them off"
+DEL_PARAM_OUT=$(run_bc "$TMP/values.yaml" "$(upd "$STORED" '{"deletion_protection":false}')")
+assert_eq "true" "$(get "$DEL_PARAM_OUT" TOFU_VARIABLES | jq -r '.deletion_protection')" "an update cannot pass deletion_protection=false"
 
 echo "== protected types are exported for service actions only =="
 assert_contains "$(get "$UP_OUT" TOFU_PROTECTED_TYPES)" "google_sql_database_instance" "service update protects the instance"
